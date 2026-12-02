@@ -1,0 +1,17 @@
+{
+  "seed": 1025,
+  "episodes_per_target": 5,
+  "min_path_m": null,
+  "max_path_m": 15.0,
+  "min_goal_distance_m": 1.5,
+  "max_goal_distance_m": 1.5,
+  "target_ids": [],
+  "planner": {
+    "forward_step_m": 0.25,
+    "turn_angle_deg": 15,
+    "position_resolution_m": 0.125,
+    "goal_tolerance_m": 0.125,
+    "turn_cost_m": 0.025,
+    "max_expansions": 50000
+  }
+}

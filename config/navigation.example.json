@@ -1,0 +1,16 @@
+{
+  "agent": {
+    "id": "small_dog",
+    "posture": "standing",
+    "collision_proxy": {
+      "type": "cylinder",
+      "radius_m": 0.18,
+      "height_m": 0.30
+    },
+    "horizontal_margin_m": 0.03,
+    "vertical_margin_m": 0.03
+  },
+  "navigation": {
+    "resolution_m": 0.05
+  }
+}

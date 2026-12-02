@@ -1,0 +1,36 @@
+{
+  "building": {
+    "requirement": "a single-floor indoor robot test room",
+    "floors": 1,
+    "area_m2": 80,
+    "outline_seed": 42,
+    "output_dir": "llm_planning_output"
+  },
+  "procedural": {
+    "seed": 42,
+    "objects": [
+      {
+        "id": "crawl_table",
+        "type": "table",
+        "parameters": {
+          "clear_height_m": {"range": [0.3, 0.5]},
+          "opening_width_m": 0.8,
+          "depth_m": 1.2
+        },
+        "placement": {"floor": 1, "room_id": "main", "position_xy_m": [3, 3], "yaw_deg": 0}
+      },
+      {
+        "id": "step_box",
+        "type": "box",
+        "parameters": {"width_m": 0.8, "depth_m": 0.6, "height_m": {"choices": [0.15, 0.25, 0.35]}},
+        "placement": {"floor": 1, "room_id": "main", "position_xy_m": [5, 3], "yaw_deg": 90}
+      },
+      {
+        "id": "door_threshold",
+        "type": "threshold",
+        "parameters": {"width_m": 0.8, "depth_m": 0.15, "height_m": 0.08},
+        "placement": {"floor": 1, "room_id": "main", "door_id": "doors_0"}
+      }
+    ]
+  }
+}

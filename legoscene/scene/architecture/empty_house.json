@@ -1,0 +1,98 @@
+{
+  "doors": [],
+  "metadata": {
+    "agent": {
+      "horizon": 30,
+      "position": {
+        "x": 3.5,
+        "y": 0.95,
+        "z": 2.0
+      },
+      "rotation": {
+        "x": 0,
+        "y": 90,
+        "z": 0
+      },
+      "standing": true
+    },
+    "roomSpecId": "Living Room",
+    "schema": "1.0.0",
+    "warnings": {},
+    "agentPoses": {
+      "arm": {
+        "horizon": 30,
+        "position": {
+          "x": 3.5,
+          "y": 0.95,
+          "z": 2.0
+        },
+        "rotation": {
+          "x": 0,
+          "y": 90,
+          "z": 0
+        },
+        "standing": true
+      },
+      "default": {
+        "horizon": 30,
+        "position": {
+          "x": 3.5,
+          "y": 0.95,
+          "z": 2.0
+        },
+        "rotation": {
+          "x": 0,
+          "y": 90,
+          "z": 0
+        },
+        "standing": true
+      },
+      "locobot": {
+        "horizon": 30,
+        "position": {
+          "x": 3.5,
+          "y": 0.95,
+          "z": 2.0
+        },
+        "rotation": {
+          "x": 0,
+          "y": 90,
+          "z": 0
+        }
+      },
+      "stretch": {
+        "horizon": 30,
+        "position": {
+          "x": 3.5,
+          "y": 0.95,
+          "z": 2.0
+        },
+        "rotation": {
+          "x": 0,
+          "y": 90,
+          "z": 0
+        },
+        "standing": true
+      }
+    }
+  },
+  "objects": [],
+  "proceduralParameters": {
+    "ceilingColor": {
+      "b": 0.3058823529411765,
+      "g": 0.3843137254901961,
+      "r": 0.42745098039215684
+    },
+    "ceilingMaterial": {
+      "name": null
+    },
+    "floorColliderThickness": 1.0,
+    "lights": [],
+    "receptacleHeight": 0.7,
+    "reflections": [],
+    "skyboxId": null
+  },
+  "rooms": [],
+  "walls": [],
+  "windows": []
+}

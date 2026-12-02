@@ -1,0 +1,25 @@
+{
+  "assets": {
+    "root": "/mnt/data/ArtVIP/Articulated_objects",
+    "metadata": "/mnt/data/ArtVIP/artvip.prepared.v2.json",
+    "features": "/mnt/data/ArtVIP",
+    "retrieval_threshold": 28
+  },
+  "building": {
+    "requirement": "2-story small office building with public restrooms, open office area, and conference room",
+    "floors": 2,
+    "area_m2": 200,
+    "outline_seed": 42,
+    "output_dir": "work_dir"
+  },
+  "geometry": {
+    "wall_thickness_m": 0.12,
+    "floor_thickness_m": 0.15,
+    "ceiling_thickness_m": 0.1
+  },
+  "lighting": {
+    "spacing_m": 3.5,
+    "intensity": 1500,
+    "sky_intensity": 300
+  }
+}

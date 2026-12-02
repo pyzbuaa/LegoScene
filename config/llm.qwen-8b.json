@@ -1,0 +1,7 @@
+{
+  "base_url": "http://127.0.0.1:8080/v1",
+  "model": "Qwen/Qwen3-VL-8B-Instruct",
+  "api_key": "local",
+  "max_tokens": 16384,
+  "thinking": "disabled"
+}

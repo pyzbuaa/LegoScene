@@ -1,0 +1,11 @@
+{
+  "agent_id": "small_dog",
+  "camera": {
+    "offset_m": [0.15, 0.0, 0.25],
+    "rotation_rpy_deg": [0.0, 0.0, 0.0],
+    "resolution": [224, 224],
+    "horizontal_fov_deg": 90.0,
+    "clipping_range_m": [0.01, 20.0]
+  },
+  "goal_min_visible_pixels": 64
+}
