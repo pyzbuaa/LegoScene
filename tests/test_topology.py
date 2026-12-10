@@ -114,18 +114,62 @@ def test_topology_json_repair_and_invalid_response(tmp_path):
     assert planner.ask_llm("plan") is None
 
 
-@pytest.mark.parametrize("unterminated", [False, True])
-def test_topology_keeps_reference_failure_on_multiple_json_blocks(tmp_path, unterminated):
+@pytest.mark.parametrize("prefix,suffix", [
+    ("", ""),
+    ("```json\n", "\n```"),
+    ("```\n", "\n```"),
+    ("Final answer:\n```JSON\n", "\n```\nExplanation: {area} is unchanged."),
+    ('Thinking {area}. ```json\n{"nodes": [], "edges": []}\n```\n</think>', ""),
+    ('Thinking {area}. ```json\n{"nodes": [], "edges": []}\n```\n</think>```json\n', '\n```'),
+    ('```json\n{"reasoning": "bad "quotes"}\n```json\n', '\n```'),
+])
+def test_topology_parses_final_json_after_reasoning(tmp_path, topology, prefix, suffix):
+    raw = prefix + json.dumps(topology) + suffix
+    planner = TopologyBubblePlanner(str(tmp_path), llm=SimpleNamespace(chat=lambda *a, **kw: raw))
+    assert planner.ask_llm("plan") == topology
+    assert (tmp_path / "topology_raw.txt").read_text() == raw
+
+
+def test_topology_parses_last_json_block(tmp_path):
     initial = {"nodes": [{"id": "office", "type": "main", "area": 60}], "edges": []}
     final = {"nodes": [{"id": "office", "type": "main", "area": 177}], "edges": []}
     raw = ("Consider {area} and these alternatives:\n```json\n" + json.dumps(initial)
            + "\n```\nCorrection: use the measured area. Final answer:\n```json\n"
            + json.dumps(final) + "\n```")
-    if unterminated:
-        raw = '```json\n{"reasoning": "bad "quotes"}\n```json\n' + json.dumps(final) + '\n```'
+    planner = TopologyBubblePlanner(str(tmp_path), llm=SimpleNamespace(chat=lambda *a, **kw: raw))
+    assert planner.ask_llm("plan") == final
+    assert (tmp_path / "topology_raw.txt").read_text() == raw
+
+
+@pytest.mark.parametrize("raw", [
+    "not JSON", "null", "[]", "42", "{}", '{"nodes": []}',
+    '{"nodes": {}, "edges": []}', '{"nodes": [], "edges": null}',
+    '{"nodes": [',
+    '```json\n{"nodes": [], "edges": []}\n```\n</think>not JSON',
+    '```json\n{"nodes": [], "edges": []}\n```\nFinal:\n```json\nnot JSON\n```',
+])
+def test_topology_rejects_invalid_json_and_graph_shape(tmp_path, raw):
     planner = TopologyBubblePlanner(str(tmp_path), llm=SimpleNamespace(chat=lambda *a, **kw: raw))
     assert planner.ask_llm("plan") is None
-    assert (tmp_path / "topology_raw.txt").read_text() == raw
+
+
+@pytest.mark.parametrize("completed_floor", [False, True])
+def test_topology_parse_failure_does_not_repeat_requests(tmp_path, planning_files, topology, completed_floor):
+    program, _ = planning_files
+    if completed_floor:
+        program["floors"].append({"index": 3, "rooms": []})
+        (tmp_path / "program.json").write_text(json.dumps(program))
+    calls = []
+
+    def chat(messages, **kwargs):
+        calls.append(messages)
+        return json.dumps(topology) if completed_floor and len(calls) == 1 else "not JSON"
+
+    planner = TopologyBubblePlanner(str(tmp_path), workers=1, llm=SimpleNamespace(chat=chat))
+    failed_floor = 3 if completed_floor else 1
+    with pytest.raises(RuntimeError, match=f"topology JSON for floor {failed_floor}"):
+        planner.plan_from_program(str(tmp_path / "program.json"), str(tmp_path / "layout.json"))
+    assert len(calls) == (2 if completed_floor else 1)
 
 
 def test_area_wrapper_keeps_reference_area_allocation(tmp_path):

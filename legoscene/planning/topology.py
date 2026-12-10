@@ -86,12 +86,12 @@ class TopologyBubblePlanner:
             except Exception:
                 pass
 
-            jt = text.strip()
-            if jt.startswith("```"):
-                if jt.startswith("```json"):
-                    jt = jt[len("```json"):].strip()
-                else:
-                    jt = jt[len("```"):].strip()
+            # Discard reasoning and select the final JSON code block.
+            jt = text.rsplit("</think>", 1)[-1].strip()
+            fences = list(re.finditer(r"```json\b\s*|```\s*(?=\{)", jt, re.IGNORECASE))
+            if fences:
+                jt = jt[fences[-1].end():]
+                jt = re.split(r"\r?\n[ \t]*```", jt, maxsplit=1)[0].strip()
                 if jt.endswith("```"):
                     jt = jt[:-3].strip()
             # Also save stripped JSON text for debugging
@@ -103,14 +103,16 @@ class TopologyBubblePlanner:
                 pass
             def _try_load(s: str) -> Optional[Dict[str, Any]]:
                 try:
-                    return json.loads(s)
-                except Exception:
+                    data = json.loads(s)
+                except json.JSONDecodeError:
                     return None
+                if isinstance(data, dict) and isinstance(data.get("nodes"), list) and isinstance(data.get("edges"), list):
+                    return data
+                return None
 
             data = _try_load(jt)
             if data is None:
                 # Fallback: trim to the last closing brace and strip trailing commas
-                import re
                 # take substring between first '{' and last '}'
                 b0 = jt.find('{')
                 b1 = jt.rfind('}')
@@ -771,19 +773,12 @@ class TopologyBubblePlanner:
 
         # Resolve base floors with LLM (multi-threaded)
         if base_floors:
-            try:
-                from concurrent.futures import ThreadPoolExecutor, as_completed
-                n_workers = int(workers or self.workers or min(4, max(1, len(base_floors))))
-                with ThreadPoolExecutor(max_workers=n_workers) as ex:
-                    futs = {ex.submit(copy_context().run, submit_floor, fl): fl for fl in base_floors}
-                    for fut in as_completed(futs):
-                        idx, payload = fut.result()
-                        results[idx] = payload
-            except Exception as exc:
-                # Fallback to sequential if threads not available
-                print(f"[topology] concurrency fallback due to: {exc}")
-                for fl in base_floors:
-                    idx, payload = submit_floor(fl)
+            from concurrent.futures import ThreadPoolExecutor, as_completed
+            n_workers = int(workers or self.workers or min(4, max(1, len(base_floors))))
+            with ThreadPoolExecutor(max_workers=n_workers) as ex:
+                futs = {ex.submit(copy_context().run, submit_floor, fl): fl for fl in base_floors}
+                for fut in as_completed(futs):
+                    idx, payload = fut.result()
                     results[idx] = payload
 
         # Then process copy floors without calling LLM
