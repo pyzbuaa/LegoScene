@@ -7,19 +7,20 @@ from types import SimpleNamespace
 import pytest
 from shapely.geometry import LineString, Point, Polygon
 
-from legoscene.assets.config import GeometryConfig
+from legoscene.assets.config import GeometryConfig, PlacementConfig
 from legoscene.scene.architecture.adapter import to_local_scene
 from legoscene.scene.architecture.door_geometry import generate_door_geometry, load_scene_with_doors
 from legoscene.scene.placement.floor_objects import FloorObjectGenerator
 from legoscene.scene.structure import room_door_areas
 
 
-def fixture(split_office=False):
+def fixture(split_office=False, office_height=2., office_start=0.):
     nodes = [{"id": "main", "type": "main", "polygon": [[0, 0], [4, 0], [4, 4], [0, 4]]},
              {"id": "office", "type": "Entities", "polygon": [[4, 0], [8, 0], [8, 4], [4, 4]]}]
     if split_office:
-        nodes[1]["polygon"] = [[4, 0], [8, 0], [8, 2], [4, 2]]
-        nodes.append({"id": "storage", "type": "Entities", "polygon": [[4, 2], [8, 2], [8, 4], [4, 4]]})
+        end = office_start + office_height
+        nodes[1]["polygon"] = [[4, office_start], [8, office_start], [8, end], [4, end]]
+        nodes.append({"id": "storage", "type": "Entities", "polygon": [[4, end], [8, end], [8, 4], [4, 4]]})
     rooms, walls = [], []
     for node in nodes:
         vertices = node["polygon"]
@@ -31,8 +32,8 @@ def fixture(split_office=False):
                           "segment": [a, b], "width": LineString([a, b]).length})
     door = {"id": "door|0|main|office", "assetId": None, "room0": "main", "room1": "office",
             "wall0": "wall|main|1", "wall1": "wall|office|3", "connection_type": "doorway",
-            "size": "single", "style": "oak", "connectionSegment": [{"x": 4., "y": 0., "z": 0.},
-                                                                        {"x": 4., "y": 0., "z": 2. if split_office else 4.}]}
+            "size": "single", "style": "oak", "connectionSegment": [{"x": 4., "y": 0., "z": office_start if split_office else 0.},
+                                                                        {"x": 4., "y": 0., "z": end if split_office else 4.}]}
     native = {"wall_height": 3., "rooms": rooms, "walls": walls, "doors": [door], "windows": [],
               "room_pairs": [["main", "office"]], "open_walls": {"segments": [], "openWallBoxes": []}}
     plan = {"boundary": {"polygon": [[0, 0], [8, 0], [8, 4], [0, 4]]}, "nodes": nodes}
@@ -128,6 +129,84 @@ def test_double_door_never_silently_downgrades():
         generate_door_geometry(native, GeometryConfig())
     assert native["doors"][0]["size"] == "double"
     assert "doorSegment" not in native["doors"][0]
+
+
+@pytest.mark.parametrize("office_start", [0., 1.])
+def test_short_shared_wall_opens_without_removing_neighbor_walls_or_doors(office_start):
+    native, plan = fixture(True, office_height=1., office_start=office_start)
+    end = office_start + 1.
+    neighbor_door = {**copy.deepcopy(native["doors"][0]), "id": "door|1|main|storage", "room1": "storage",
+                     "wall1": "wall|storage|3", "connectionSegment": [[4, end], [4, 4]]}
+    native["doors"].append(neighbor_door)
+    # An existing open connection and its placement reserve must survive.
+    native["open_walls"] = {"segments": [[[0, 0], [1, 0]]], "openWallBoxes": []}
+    native["portable_lock_open_walls"] = True
+    settings, placement = GeometryConfig(), PlacementConfig()
+    generate_door_geometry(native, settings, placement)
+    assert len(native["doors"]) == 1 and native["doors"][0]["room1"] == "storage"
+    assert native["doors"][0]["procedural_geometry"]["width_m"] == 1.
+    assert ["main", "office"] in native["open_room_pairs"]
+    assert len(native["open_walls"]["segments"]) == 2
+    assert len(native["open_walls"]["openWallBoxes"]) == 2
+    removed = LineString([[4, office_start], [4, end]])
+    assert all(LineString(w["segment"]).intersection(removed).length < 1e-7 for w in native["walls"])
+    remainder = [LineString(w["segment"]) for w in native["walls"] if w["roomId"] == "main"]
+    assert any(w.covers(LineString([[4, end], [4, 4]])) for w in remainder)
+    if office_start:
+        assert any(w.covers(LineString([[4, 0], [4, office_start]])) for w in remainder)
+        assert "|open_part|" in native["doors"][0]["wall0"]
+    fallback = native["door_connection_fallbacks"][0]
+    assert fallback["clear_width_m"] == pytest.approx(.88)
+    assert fallback["required_clear_width_m"] == pytest.approx(.51)
+    first = copy.deepcopy(native)
+    generate_door_geometry(native, settings, placement)
+    assert native == first
+    local = to_local_scene(native, plan, 1, settings, placement)
+    assert any(d["connection_type"] == "open" and d["rooms"] == ["main", "office"] for d in local["doors"])
+
+
+def test_short_connection_still_fails_if_open_passage_cannot_fit_robot():
+    native, _ = fixture(True, office_height=1.)
+    before = copy.deepcopy(native)
+    with pytest.raises(ValueError, match="open passage has 0.880 m clear width, needs 0.960 m"):
+        generate_door_geometry(native, GeometryConfig(), PlacementConfig(robot_radius_m=.45))
+    assert native == before
+
+
+def test_saved_short_connection_upgrade_is_idempotent(tmp_path):
+    native, _ = fixture(True, office_height=1.)
+    path = tmp_path / "structure.json"
+    path.write_text(json.dumps(native))
+    realized = load_scene_with_doors(path, GeometryConfig(), placement=PlacementConfig())
+    first = path.read_bytes()
+    assert realized["doors"] == []
+    assert len(realized["door_connection_fallbacks"]) == 1
+    assert load_scene_with_doors(path, GeometryConfig(), placement=PlacementConfig()) == realized
+    assert path.read_bytes() == first
+
+
+def test_short_wall_fallback_removes_actual_usd_colliders_at_full_height(tmp_path):
+    pytest.importorskip("pxr")
+    from pxr import Gf, Usd, UsdGeom, UsdPhysics
+    from legoscene.scene.usd import export_scene, validate_architecture
+    native, plan = fixture(True, office_height=1.)
+    settings, placement = GeometryConfig(), PlacementConfig()
+    local = to_local_scene(native, plan, 1, settings, placement)
+    path = export_scene([local], None, settings, tmp_path / "scene.usda", None)
+    stage = Usd.Stage.Open(path)
+    assert validate_architecture(stage, [local], settings)["passed"]
+    cache = UsdGeom.BBoxCache(Usd.TimeCode.Default(), [UsdGeom.Tokens.default_])
+    colliders = [cache.ComputeWorldBound(prim).ComputeAlignedRange() for prim in stage.Traverse()
+                 if prim.HasAPI(UsdPhysics.CollisionAPI)]
+    # The removed segment is clear above normal door height as well as below it.
+    for along in (.1, .5, .9):
+        for height in (1., 2.6):
+            assert not any(b.Contains(Gf.Vec3d(4, along, height)) for b in colliders)
+    # The continuation of the same original wall, facing storage, remains solid.
+    assert any(b.Contains(Gf.Vec3d(4, 2, 1)) for b in colliders)
+    # Perpendicular walls still constrain the usable gap at both ends.
+    assert any(b.Contains(Gf.Vec3d(4, .01, 1)) for b in colliders)
+    assert any(b.Contains(Gf.Vec3d(4, .99, 1)) for b in colliders)
 
 
 @pytest.mark.parametrize("exterior_first", [False, True])

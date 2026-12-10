@@ -71,7 +71,8 @@ def run_floor(state, local_scene, retriever):
     from ..architecture.door_geometry import load_scene_with_doors
     local.scene = load_scene_with_doors(root / f"floor_{index}" / "structure.json",
                                        state.resources.scene_config.geometry,
-                                       state.portable.get("stair_access", {}).get(index))
+                                       state.portable.get("stair_access", {}).get(index),
+                                       state.resources.scene_config.placement)
     graph = make_selection_graph(state, retriever, index, directory)
     result = graph.compile().invoke({"pipeline": local},
         config={"recursion_limit": state.config.recursion_limit})["pipeline"].scene

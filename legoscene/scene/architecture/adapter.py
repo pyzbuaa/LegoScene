@@ -11,9 +11,9 @@ from shapely.geometry import LineString, Polygon
 from .door_geometry import generate_door_geometry
 
 
-def to_local_scene(scene, floorplan, index, geometry):
+def to_local_scene(scene, floorplan, index, geometry, placement=None):
     scene = copy.deepcopy(scene)
-    generate_door_geometry(scene, geometry)
+    generate_door_geometry(scene, geometry, placement)
     rooms = []
     nodes = {node["id"]: node for node in floorplan.get("nodes", [])}
     for source in scene["rooms"]:

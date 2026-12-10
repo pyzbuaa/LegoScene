@@ -28,7 +28,8 @@ def add_floor_node(graph, state, retriever, index, root):
         local = value["pipeline"]
         scene = local.scene
         from ..architecture.door_geometry import generate_door_geometry
-        generate_door_geometry(scene, state.resources.scene_config.geometry)
+        generate_door_geometry(scene, state.resources.scene_config.geometry,
+                               state.resources.scene_config.placement)
         # Preserve the selection boundary before the original generator mutates it.
         save_json(root / f"floor_{index}" / "scene_selected.json", scene)
         directory.mkdir(parents=True, exist_ok=True)

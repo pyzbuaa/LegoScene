@@ -51,7 +51,8 @@ def generate_doors(state):
     state.scene = mansion.generate_doors(state.scene, mansion.additional_requirements_door)
     state.scene["stair_access"] = state.portable.get("stair_access", {}).get(state.portable["current_floor"], {})
     from .door_geometry import generate_door_geometry
-    generate_door_geometry(state.scene, state.resources.scene_config.geometry)
+    generate_door_geometry(state.scene, state.resources.scene_config.geometry,
+                           state.resources.scene_config.placement)
     save_scene_snapshot(state.scene, state.artifacts_dir, "03_doors")
     raw = state.scene.get("raw_doorway_plan")
     if isinstance(raw, str):

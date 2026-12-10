@@ -101,7 +101,8 @@ def prepare_structures(state, *, with_objects=False, with_floor=False):
                 message(f"第 {index} 层结构失败：{type(exc).__name__}: {exc}")
                 continue
             floorplan = json.loads(Path(per_floor[index]["floorplan_json"]).read_text())
-            scene = to_local_scene(native, floorplan, int(index), state.resources.scene_config.geometry)
+            scene = to_local_scene(native, floorplan, int(index), state.resources.scene_config.geometry,
+                                   state.resources.scene_config.placement)
             if with_objects:
                 scene = apply_selection(scene, native, catalog)
             if with_floor:
@@ -476,8 +477,8 @@ def resume_scene(config, run_dir, *, until="usd"):
             from .architecture.door_geometry import load_scene_with_doors
             state.portable["scenes"] = [to_local_scene(
                 load_scene_with_doors(run_dir / f"floor_{index}/structure.json", settings.geometry,
-                                     state.portable["stair_access"].get(int(index), {})),
-                json.loads(Path(path).read_text()), int(index), settings.geometry)
+                                     state.portable["stair_access"].get(int(index), {}), settings.placement),
+                json.loads(Path(path).read_text()), int(index), settings.geometry, settings.placement)
                 for index, path in sorted(floors.items(), key=lambda pair: int(pair[0]))]
             state.portable["structure_results"] = cached_results
             continue
@@ -489,7 +490,7 @@ def resume_scene(config, run_dir, *, until="usd"):
                 resources.assets.prepare_run(run_dir)
             state.portable["scenes"] = [apply_selection(scene,
                 load_scene_with_doors(run_dir / f"floor_{scene['floor_index']}/scene_selected.json", settings.geometry,
-                                     state.portable["stair_access"].get(scene["floor_index"], {})),
+                                     state.portable["stair_access"].get(scene["floor_index"], {}), settings.placement),
                 resources.assets) for scene in state.portable["scenes"]]
             state.portable["objects_results"] = cached_results
             continue

@@ -113,7 +113,7 @@ def test_ordinary_and_exterior_doors_use_single_even_if_llm_requests_double(tmp_
     assert "MUST use single (1m wide)" in llm.prompts[0]
 
 
-def test_single_door_still_fails_when_shared_wall_is_too_short(tmp_path):
+def test_single_door_becomes_open_connection_when_shared_wall_is_too_short(tmp_path):
     floorplan = {"boundary": {"polygon": [[0, 0], [8, 0], [8, 1], [0, 1]]},
         "nodes": [{"id": "main", "type": "main", "polygon": [[0, 0], [4, 0], [4, 1], [0, 1]]},
                   {"id": "office", "type": "Entities", "polygon": [[4, 0], [8, 0], [8, 1], [4, 1]]}],
@@ -122,10 +122,14 @@ def test_single_door_still_fails_when_shared_wall_is_too_short(tmp_path):
     state = structure_state(tmp_path, floorplan, llm)
     prepare_structures(state)
     result = state.portable["structure_results"]["1"]
-    assert result["status"] == "error"
-    assert "single opening needs 1.120 m" in result["error"]
-    assert "connection has 1.000 m" in result["error"]
-    assert not (tmp_path / "floor_1/structure.json").exists()
+    assert result["status"] == "ok"
+    scene = json.loads((tmp_path / "floor_1/structure.json").read_text())
+    assert ["main", "office"] in scene["open_room_pairs"]
+    assert len(scene["door_connection_fallbacks"]) == 1
+    assert scene["door_connection_fallbacks"][0]["clear_width_m"] == pytest.approx(.88)
+    assert not any({d["room0"], d["room1"]} == {"main", "office"} for d in scene["doors"])
+    assert any(d["connection_type"] == "open" and set(d["rooms"]) == {"main", "office"}
+               for d in state.portable["scenes"][0]["doors"])
 
 
 def reference_definitions(relative, module):

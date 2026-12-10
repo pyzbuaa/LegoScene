@@ -9,10 +9,13 @@ from shapely.geometry import LineString
 from ..common import save_json
 
 
-def generate_door_geometry(scene, settings):
-    """Realize door plans in place; requested sizes never shrink to fit a wall."""
+def generate_door_geometry(scene, settings, placement=None):
+    """Realize fixed-size doors; with placement settings, open traversable short walls."""
     from ..vertical import realize_stair_doors
     realize_stair_doors(scene)
+    if placement is not None:
+        from .open_connections import open_short_connections
+        open_short_connections(scene, settings, placement)
     walls = {wall["id"]: wall for wall in scene.get("walls", [])}
     room_ids = {room["id"] for room in scene.get("rooms", [])}
     occupied = []
@@ -87,14 +90,14 @@ def generate_door_geometry(scene, settings):
     return scene
 
 
-def load_scene_with_doors(path, settings, stair_access=None):
+def load_scene_with_doors(path, settings, stair_access=None, placement=None):
     """Upgrade saved native scenes without repeating connection planning."""
     path = Path(path)
     scene = json.loads(path.read_text())
     before = json.dumps(scene, sort_keys=True)
     if stair_access is not None:
         scene["stair_access"] = stair_access
-    generate_door_geometry(scene, settings)
+    generate_door_geometry(scene, settings, placement)
     if json.dumps(scene, sort_keys=True) != before:
         save_json(path, scene)
     return scene

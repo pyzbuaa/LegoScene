@@ -213,6 +213,8 @@ uv run --extra assets --extra retrieval python scripts/run.py \
 
 `--scene-config` 指定资产库、建筑需求、楼层数、面积、几何和灯光配置；使用 ArtVIP 时替换为准备好的 `config/scene.json`。`--llm-config` 指定模型配置，`--until usd` 执行到最终 USD 导出。
 
+室内门连接优先生成配置尺寸的门洞。共享墙段放不下标准门洞及两端净距时，若拆墙后的连续通道净宽达到 `2 × (placement.robot_radius_m + placement.wall_clearance_m)`，程序会移除对应共享墙段并记录为开放连接；通道仍太窄则报错。拆除只影响选中的共享墙段，保留相邻墙体；外门和楼梯入口继续使用原有尺寸要求。转换记录保存在 `structure.json` 的 `door_connection_fallbacks` 中，恢复运行时也使用同样规则。
+
 本次结果保存在 `<building.output_dir>/<需求名称>_<时间戳>/`，终端最后输出 `[LegoScene] USD scene: .../scene.usda`。主要产物如下，`<n>` 表示楼层编号：
 
 | 文件或目录 | 说明 |
