@@ -14,7 +14,7 @@ from langgraph.graph import StateGraph
 
 from ...pipeline.io import save_scene_snapshot
 from ...pipeline.state import GraphState
-from ...progress import step
+from ...progress import step, debug_print as print
 from ..common import save_json
 from .context import portable_load_segment_context
 from .resources import Architecture
@@ -93,7 +93,10 @@ def build_structure_graph(index, floor_info, root, selection_graph=None):
     def wrap(action):
         def run(state):
             ps = state["pipeline"]
-            with step(f"第 {index} 层 / {action.__name__}"):
+            labels = {"generatewalls": "墙体", "generate_doors": "门洞", "generate_windows": "窗户"}
+            with step(labels.get(action.__name__, action.__name__), floor=index,
+                      stage="结构生成", substage=labels.get(action.__name__),
+                      level="INFO" if action.__name__ in labels else "DEBUG"):
                 ps.portable.setdefault("structure_node_trace", []).append(action.__name__)
                 return {"pipeline": action(ps)}
         return run
@@ -150,8 +153,10 @@ def run_floor(state, index, floor_info, root, retriever=None, *, with_floor=Fals
             selection_graph.set_finish_point(name)
     graph = build_structure_graph(index, floor_info, root, selection_graph)
     try:
-        result = graph.compile().invoke({"pipeline": local},
-            config={"recursion_limit": local.config.recursion_limit})["pipeline"]
+        with step("楼层处理", floor=index, heartbeat=True, stage="楼层处理", level="DEBUG") as task:
+            result = graph.compile().invoke({"pipeline": local},
+                config={"recursion_limit": local.config.recursion_limit})["pipeline"]
+            task.result(f"房间 {len(result.scene['rooms'])} 个，门洞 {len(result.scene.get('doors', []))} 个")
     except Exception as exc:
         save_json(root / "temp" / f"floor_{index}" / "diagnostic.json", {
             "floor_id": index, "status": "error", "error_type": type(exc).__name__,

@@ -1,5 +1,6 @@
 """Final-floorplan topology from MANSION's portable_floorplan_topology node."""
 from __future__ import annotations
+from ...progress import debug_print as print
 import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Set

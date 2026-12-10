@@ -2,9 +2,11 @@
 
 import argparse
 import os
+from pathlib import Path
 
 from legoscene.pipeline.graph import run_pipeline
 from legoscene.pipeline.state import make_config
+from legoscene.progress import debug_print as print, log_run, message
 
 
 def main():
@@ -14,9 +16,23 @@ def main():
     parser.add_argument("--empty-building", action="store_true", help="Build architecture without furniture or an asset catalog")
     parser.add_argument("--until", choices=["outline","program","topology","cuts","floorplan","structure","objects","layout","stairs","usd"])
     parser.add_argument("--resume", help="Resume scene construction from a saved run's floorplans_manifest.json")
+    parser.add_argument("--log-level", type=str.upper, choices=["DEBUG", "INFO", "WARNING", "ERROR"],
+                        default="INFO", help="Terminal detail level; full diagnostics always go to run.log")
     args = parser.parse_args()
     if args.empty_building and (not args.scene_config or args.until in {"objects", "layout"}):
         parser.error("--empty-building requires --scene-config and cannot stop at objects/layout")
+    until = args.until or ("usd" if args.scene_config else "floorplan")
+    if args.resume and (not args.scene_config or until not in {"structure", "objects", "layout", "stairs", "usd"}):
+        parser.error("--resume requires --scene-config and a scene stage (--until structure/objects/layout/stairs/usd)")
+    with log_run(args.log_level, fallback_dir="llm_planning_output") as logs:
+        try:
+            return execute(args, logs)
+        except Exception as exc:
+            message(f"运行失败：{type(exc).__name__}: {exc}", level="ERROR", exception=exc)
+            return 1
+
+
+def execute(args, logs):
     options = dict(
         requirement="2-story small office building with public restrooms, open office area, and conference room",
         floors=2,
@@ -25,6 +41,7 @@ def main():
         llm_config_path=args.llm_config,
         scene_config_path=args.scene_config,
         empty_building=args.empty_building,
+        log_level=args.log_level,
         # portable_outline_json_path="path/to/floor_polygon.json",
     )
     if args.scene_config:
@@ -34,11 +51,10 @@ def main():
             options.update(requirement=building.requirement,floors=building.floors,area=building.area_m2,
                            output_dir=building.output_dir,portable_outline_seed=building.outline_seed)
     cfg=make_config(**options)
+    logs.fallback_dir = Path(cfg.portable_output_dir)
 
     until=args.until or ("usd" if args.scene_config else "floorplan")
     if args.resume:
-        if not args.scene_config or until not in {"structure","objects","layout","stairs","usd"}:
-            parser.error("--resume requires --scene-config and a scene stage (--until structure/objects/layout/stairs/usd)")
         from legoscene.scene.pipeline import resume_scene
         state=resume_scene(cfg,args.resume,until=until)
     else:
@@ -57,8 +73,17 @@ def main():
         if info.get("final_png"):
             print(f"[LegoScene] Floor {floor} geometry preview: {info['final_png']}")
     if state.portable.get("scene_usd"):
-        print(f"[LegoScene] USD scene: {state.portable['scene_usd']}")
+        message(f"USD 场景：{state.portable['scene_usd']}")
+    failed = [f"F{index}/{stage}" for stage in ("structure", "objects", "floor", "stairs")
+              for index, result in state.portable.get(stage + "_results", {}).items()
+              if result.get("status") == "error"]
+    if failed:
+        raise RuntimeError("阶段失败：" + ", ".join(failed))
+    message(f"运行完成，停止阶段：{until}"
+            + (f"；输出：{state.portable.get('output_run_dir') or state.portable['run_dir']}"
+               if state.portable.get("output_run_dir") or state.portable.get("run_dir") else ""))
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

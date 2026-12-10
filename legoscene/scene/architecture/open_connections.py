@@ -6,6 +6,7 @@ import math
 from shapely.geometry import LineString
 from shapely.ops import unary_union
 
+from ...progress import warning
 from .walls import WallGenerator
 
 
@@ -161,5 +162,5 @@ def open_short_connections(scene, settings, placement):
             "connection_type": "open", "segment": segment, "clear_width_m": clear_width,
             "required_clear_width_m": required_clear_width,
         })
-        print(f"[door-generator] {door['id']}: short shared wall opened "
-              f"({clear_width:.3f} m clear, {required_clear_width:.3f} m required)")
+        warning(f"{owners[0]} ↔ {owners[1]}：短墙改为开放连接，"
+                f"净宽 {clear_width:.3f} m，最低要求 {required_clear_width:.3f} m")

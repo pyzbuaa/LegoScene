@@ -1,4 +1,5 @@
 """MANSION door planning; asset selection and asset-size holes are deferred."""
+from ...progress import debug_print as print
 import copy
 import os
 import re

@@ -1,6 +1,7 @@
 """
 Placement strategy module: split placement logic by constraint type.
 """
+from ...progress import debug_print as print
 import copy
 import re
 from typing import Dict, List, Any, Optional, Tuple

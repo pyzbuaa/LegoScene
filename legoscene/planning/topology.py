@@ -13,6 +13,7 @@ Program-driven mode:
 """
 from __future__ import annotations  # moved into core package
 
+from ..progress import debug_print as print
 import base64
 from contextvars import copy_context
 import json
@@ -728,7 +729,7 @@ class TopologyBubblePlanner:
 
         def submit_floor(floor: Dict[str, Any]):
             idx = int(floor.get("index", 1))
-            with step(f"第 {idx} 层拓扑规划"):
+            with step("拓扑规划", floor=idx, heartbeat=True, stage="户型规划", substage="拓扑"):
                 layout = floor1_layout if idx == 1 else (others_layout or floor1_layout)
                 vertical_hints = self._vertical_hints_from_layout(layout)
                 prompt = self._build_topology_prompt(

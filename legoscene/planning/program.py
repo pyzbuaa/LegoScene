@@ -49,6 +49,7 @@ Output JSON schema (contract)
 """
 from __future__ import annotations
 
+from ..progress import debug_print as print
 import base64
 import json
 import os

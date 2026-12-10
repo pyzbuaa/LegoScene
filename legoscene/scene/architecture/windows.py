@@ -1,4 +1,5 @@
 """MANSION window planning; asset selection and asset-size holes are deferred."""
+from ...progress import debug_print as print
 import ast
 import copy
 import os

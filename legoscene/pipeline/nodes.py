@@ -17,7 +17,7 @@ from typing import Any, Dict, Optional
 
 from ..layout.outline import generate_outline, is_even_grid_aligned, _shoelace_area, _save_png
 from ..llm import OpenAIWrapper
-from ..progress import step
+from ..progress import step, attach_run_directory, debug_print as print
 from ..planning.program import BuildingProgramPlanner
 from ..planning.cores import run as validate_run
 from ..planning.topology import TopologyBubblePlanner
@@ -127,6 +127,7 @@ def portable_setup_run_from_data(state: PipelineState) -> PipelineState:
     output_run_dir = base_dir / run_name
     run_dir = output_run_dir / "temp"
     run_dir.mkdir(parents=True, exist_ok=True)
+    attach_run_directory(output_run_dir)
 
     state.portable.update(
         {
@@ -405,11 +406,11 @@ def portable_validate_cores(state: PipelineState) -> PipelineState:
 
 
 def portable_program_and_cores(state: PipelineState) -> PipelineState:
-    with step("建筑功能规划"):
+    with step("建筑功能规划", stage="建筑规划", substage="功能规划"):
         state = portable_building_program(state)
-    with step("材质规划"):
+    with step("材质规划", stage="建筑规划", substage="材质规划"):
         state = portable_fill_materials(state)
-    with step("核心区域校验"):
+    with step("核心区域校验", stage="建筑规划", substage="核心区域"):
         state = portable_validate_cores(state)
     return state
 

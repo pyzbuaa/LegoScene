@@ -1,5 +1,6 @@
 """MANSION rooms, compression and per-room wall faces."""
 from __future__ import annotations
+from ...progress import debug_print as print
 import json
 import os
 from typing import Any, Dict, List, Tuple, Set

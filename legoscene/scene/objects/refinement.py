@@ -1,4 +1,5 @@
 """Verbatim MANSION ObjectRefiner."""
+from ...progress import debug_print as print
 import json
 import re
 import copy

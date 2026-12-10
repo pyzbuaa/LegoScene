@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ..progress import debug_print as print
 from typing import Any, Dict, List, Optional
 
 from ..pipeline.state import PipelineState

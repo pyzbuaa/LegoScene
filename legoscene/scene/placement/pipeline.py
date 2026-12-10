@@ -2,6 +2,7 @@
 
 import copy
 import json
+from contextvars import copy_context
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,7 +10,7 @@ from types import SimpleNamespace
 from langgraph.graph import StateGraph
 
 from ...pipeline.state import GraphState
-from ...progress import message, step
+from ...progress import message, step, warning
 from ..common import save_json
 from ..layout import footprint
 from ..objects.metadata import catalog_database
@@ -17,12 +18,36 @@ from .floor_objects import FloorObjectGenerator
 
 
 def add_floor_node(graph, state, retriever, index, root):
-    llm = lambda prompt: state.resources.llm.chat([{"role": "user", "content": prompt}])
+    def llm(prompt):
+        with step("约束规划", stage="家具摆放", substage="约束规划", heartbeat=True):
+            return state.resources.llm.chat([{"role": "user", "content": prompt}])
     generator = FloorObjectGenerator(retriever, llm)
     directory = root / "temp" / f"floor_{index}" / "floor_layout"
     visuals = root / f"floor_{index}" / "floor_layout"
     generator.grid_debug_dir = str(visuals)
     generator.grid_debug_steps_dir = str(visuals)
+    original_place = generator.generate_objects_per_room
+    completed = 0
+
+    def place_room(args):
+        nonlocal completed
+        scene, room = args[:2]
+        room_id = room.get("id") or room["roomType"]
+        is_core = room.get("roomType", "").lower() in {"stair", "elevator"}
+        with step("房间摆放", floor=index, room=room_id, heartbeat=not is_core,
+                  stage="家具摆放", substage="布局求解",
+                  level="DEBUG" if is_core else "INFO") as task:
+            wanted = {o[0] for o in scene["selected_objects"][room_id]["floor"]}
+            placements = original_place(args)
+            completed += 1
+            missing = wanted - {o["object_name"] for o in placements}
+            task.result(f"房间 {completed}/{len(scene['rooms'])}，放置 {len(placements)} 件，计划 {len(wanted)} 件")
+            if missing:
+                warning(f"{len(missing)} 件物体未放置，详见 run.log")
+                message("未放置物体：" + ", ".join(sorted(missing)), level="DEBUG")
+            return placements
+
+    generator.generate_objects_per_room = place_room
 
     def place_floor_objects(value):
         local = value["pipeline"]
@@ -38,8 +63,9 @@ def add_floor_node(graph, state, retriever, index, root):
         scene.setdefault("open_walls", [])
         scene.setdefault("rooms", [])
         scene.setdefault("doors", [])
-        with step(f"第 {index} 层 / place_floor_objects", heartbeat=True):
+        with step("家具摆放", floor=index, heartbeat=True, stage="家具摆放") as task:
             scene["floor_objects"] = generator.generate_objects(scene, use_constraint=state.config.use_constraint)
+            task.result(f"放置 {len(scene['floor_objects'])} 件物体")
         save_json(root / f"floor_{index}" / "scene_floor.json", scene)
         return value
 
@@ -90,7 +116,7 @@ def place_scene_floors(state):
 
     scenes, results = [], {}
     with ThreadPoolExecutor(max_workers=max(1, len(state.portable["scenes"]))) as executor:
-        futures = {executor.submit(run, scene): scene for scene in state.portable["scenes"]}
+        futures = {executor.submit(copy_context().run, run, scene): scene for scene in state.portable["scenes"]}
         for future in as_completed(futures):
             scene = futures[future]
             index = str(scene["floor_index"])
@@ -99,7 +125,7 @@ def place_scene_floors(state):
             except Exception as exc:
                 results[index] = {"status": "error", "error_type": type(exc).__name__, "error": str(exc)}
                 save_json(root / "temp" / f"floor_{index}" / "floor_layout" / "diagnostic.json", results[index])
-                message(f"第 {index} 层地面布局失败：{exc}")
+                message(f"第 {index} 层地面布局失败：{exc}", level="ERROR", exception=exc)
                 continue
             scenes.append(apply_floor(scene, native))
             results[index] = {"status": "ok", "scene_floor_json": str(root / f"floor_{index}" / "scene_floor.json")}

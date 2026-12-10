@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from langgraph.graph import END, StateGraph
 
-from ..progress import show_pipeline, step
+from ..progress import logged_run, show_pipeline, step
 from . import nodes
 from .geometry import (
     _wrap_prepare_floor, _wrap_finalize_floor, _wrap_finalize_copy_floor,
@@ -12,6 +12,7 @@ from .geometry import (
 )
 from ..layout.floorplan import portable_build_floorplan
 from .state import GraphState, PipelineConfig, PipelineState
+from .stages import NODE_PROGRESS, stage_plan
 from .io import publish_floorplan_outputs
 
 
@@ -31,6 +32,13 @@ LABELS = {
     "generate_small_objects": "小物体生成（空接口）",
 }
 
+SCENE_LABELS = {
+    "prepare_structures": "结构生成", "prepare_and_select_objects": "结构与资产选型",
+    "prepare_select_and_place_floor": "结构、选型与家具摆放",
+    "select_scene_objects": "资产选型", "layout_scene_objects": "家具摆放",
+    "prepare_stairs": "楼梯生成", "export_scene_node": "USD 导出",
+}
+
 
 def _bootstrap_resources(state):
     state.resources.llm = nodes.OpenAIWrapper(state.config.llm_config_path)
@@ -41,6 +49,12 @@ def _scene_node(action, *, publish=False):
     def run(state):
         if publish:
             publish_floorplan_outputs(state["pipeline"])
+        label = SCENE_LABELS.get(action.__name__)
+        if label:
+            combined = action.__name__ in {"prepare_and_select_objects", "prepare_select_and_place_floor"}
+            label = "楼层处理" if combined else label
+            with step(label, heartbeat=True, stage=label, level="DEBUG" if combined else "INFO"):
+                return {"pipeline": action(state["pipeline"])}
         return {"pipeline": action(state["pipeline"])}
     return run
 
@@ -53,7 +67,9 @@ def _wrap_node(stage):
         action = getattr(nodes, stage)
 
     def run(state):
-        with step(LABELS[stage]):
+        level = "DEBUG" if stage == "bootstrap_resources" else "INFO"
+        primary, secondary = NODE_PROGRESS[stage]
+        with step(LABELS[stage], level=level, heartbeat=True, stage=primary, substage=secondary):
             return {"pipeline": action(state["pipeline"])}
     return run
 
@@ -124,6 +140,7 @@ def _build_floorplan_graph(cfg: PipelineConfig) -> StateGraph:
     return graph
 
 
+@logged_run
 def run_pipeline(config: PipelineConfig, run_name_override=None, *, until="floorplan") -> PipelineState:
     prefix = ["bootstrap_resources", "set_global_env_profile", "portable_setup_run_from_data",
               "portable_generate_outline", "portable_program_and_cores", "portable_generate_topology",
@@ -135,6 +152,7 @@ def run_pipeline(config: PipelineConfig, run_name_override=None, *, until="floor
     if config.empty_building and until in {"objects", "layout"}:
         raise ValueError("empty building skips objects/layout; stop at structure or usd")
     initial = PipelineState(config=config)
+    procedural = False
     if run_name_override:
         initial.portable["run_name_override"] = run_name_override
     if until in stops:
@@ -160,7 +178,8 @@ def run_pipeline(config: PipelineConfig, run_name_override=None, *, until="floor
             if (until in {"objects", "layout", "stairs", "usd"} and not config.empty_building
                     and config.scene_config_path is not None):
                 from ..assets.config import load_scene_config
-                if load_scene_config(config.scene_config_path).procedural is None:
+                procedural = load_scene_config(config.scene_config_path).procedural is not None
+                if not procedural:
                     from ..scene.pipeline import prepare_and_select_objects, prepare_select_and_place_floor
                     prepare = prepare_and_select_objects if until == "objects" else prepare_select_and_place_floor
                     stages = [("structure", prepare), *stages[2:]]
@@ -173,7 +192,7 @@ def run_pipeline(config: PipelineConfig, run_name_override=None, *, until="floor
                 graph.add_edge(previous, name)
                 previous = name
             graph.set_finish_point(previous)
-    show_pipeline([LABELS.get(name, name) for name in graph.nodes])
+    show_pipeline(stage_plan(until, empty_building=config.empty_building, procedural=procedural))
     with step("流水线"):
         result = graph.compile().invoke({"pipeline": initial}, config={"recursion_limit": config.recursion_limit})
     state = result["pipeline"]

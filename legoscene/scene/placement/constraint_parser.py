@@ -3,6 +3,7 @@ Constraint parsing utilities.
 
 This module normalizes and parses LLM-generated placement constraints.
 """
+from ...progress import debug_print as print
 import re
 from typing import Dict, List, Any, Optional
 

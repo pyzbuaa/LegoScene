@@ -10,6 +10,7 @@ Algorithm (fallback-only, shipped in this repository):
 - Uniformly scale-then-snap to ensure area≈target, integer vertices, min x/y=0.
 """
 
+from ..progress import debug_print as print
 import json
 import math
 from pathlib import Path

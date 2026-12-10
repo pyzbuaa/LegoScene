@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+from contextvars import copy_context
 from pathlib import Path
 
 from shapely.geometry import Polygon
@@ -11,7 +12,8 @@ from shapely.geometry import Polygon
 from ..assets.config import load_asset_catalog, load_scene_config
 from ..llm import OpenAIWrapper
 from ..pipeline.state import PipelineState, Resources
-from ..progress import message, step
+from ..pipeline.stages import SCENE_PROGRESS, stage_plan
+from ..progress import attach_run_directory, logged_run, message, show_pipeline, step
 from ..procedural.models import ProceduralObject
 from ..procedural.placement import place_objects
 from ..procedural.templates import generate_objects
@@ -89,7 +91,7 @@ def prepare_structures(state, *, with_objects=False, with_floor=False):
                          state.config.portable_floor_height or program.get("floor_height_m", 2.7))
     with ThreadPoolExecutor(max_workers=max(1, len(per_floor))) as executor:
         options = {"with_floor": True} if with_floor else {}
-        futures = {executor.submit(run_floor, state, int(index), info, run_dir, retriever, **options): index
+        futures = {executor.submit(copy_context().run, run_floor, state, int(index), info, run_dir, retriever, **options): index
                    for index, info in per_floor.items()}
         for future in as_completed(futures):
             index = futures[future]
@@ -98,7 +100,7 @@ def prepare_structures(state, *, with_objects=False, with_floor=False):
             except Exception as exc:
                 # MANSION records a failed floor and lets the other floors finish.
                 results[index] = {"status": "error", "error_type": type(exc).__name__, "error": str(exc)}
-                message(f"第 {index} 层结构失败：{type(exc).__name__}: {exc}")
+                message(f"第 {index} 层结构失败：{type(exc).__name__}: {exc}", level="ERROR", exception=exc)
                 continue
             floorplan = json.loads(Path(per_floor[index]["floorplan_json"]).read_text())
             scene = to_local_scene(native, floorplan, int(index), state.resources.scene_config.geometry,
@@ -157,7 +159,7 @@ def _save_procedural_objects(state, objects):
 def select_scene_objects(state):
     procedural = state.resources.scene_config.procedural
     if procedural is not None:
-        with step("程序化物体参数采样与生成"):
+        with step("程序化物体参数采样与生成", stage="资产选型", substage="参数采样"):
             _save_procedural_objects(state, generate_objects(procedural))
         return state
     from .objects.pipeline import select_scene_objects as select
@@ -167,7 +169,7 @@ def select_scene_objects(state):
 def layout_scene_objects(state):
     if state.resources.scene_config.procedural is not None:
         objects = [ProceduralObject.model_validate(item) for item in state.portable["procedural_objects"]]
-        with step("程序化物体放置与几何校验"):
+        with step("程序化物体放置与几何校验", stage="家具摆放", substage="布局求解与校验"):
             placed, report = place_objects(objects, state.portable["scenes"], state.resources.scene_config.placement)
         save_json(Path(state.portable["run_dir"]) / "procedural_validation.json", report)
         if not report["passed"]:
@@ -217,7 +219,7 @@ def prepare_stairs(state):
         expected = {int(i) for i in state.portable.get("floorplan_jsons", {})}
         if expected and {s["floor_index"] for s in scenes} != expected:
             raise ValueError("Cannot connect stairs with missing floor scenes")
-        with step("楼梯核心处理与程序化生成", heartbeat=True):
+        with step("楼梯核心处理与程序化生成", heartbeat=True, level="DEBUG"):
             build_vertical_geometry(scenes, state.resources.scene_config.geometry)
         for scene in scenes:
             cores = {r["id"] for r in scene["rooms"] if r.get("type", "").lower() == "stair"}
@@ -436,12 +438,14 @@ SCENE_STAGES = [
 ]
 
 
+@logged_run
 def resume_scene(config, run_dir, *, until="usd"):
     if config.scene_config_path is None or until not in {name for name, action in SCENE_STAGES}:
         raise ValueError("Resume requires scene_config_path and a scene-stage stop value")
     if config.empty_building and until in {"objects", "layout"}:
         raise ValueError("empty building skips objects/layout; stop at structure or usd")
     run_dir = Path(run_dir).resolve()
+    attach_run_directory(run_dir)
     manifest_path = run_dir / "floorplans_manifest.json"
     if manifest_path.exists():
         manifest = json.loads(manifest_path.read_text())
@@ -455,6 +459,8 @@ def resume_scene(config, run_dir, *, until="usd"):
         if not program.is_file() or not manifest["floorplan_jsons"]:
             raise FileNotFoundError("Resume needs building_program.json and floor_N/floorplan.json")
     settings = load_scene_config(config.scene_config_path)
+    show_pipeline(stage_plan(until, empty_building=config.empty_building,
+                             procedural=settings.procedural is not None, resume=True))
     resources = Resources(
         llm=OpenAIWrapper(config.llm_config_path),
         assets=None if config.empty_building else load_asset_catalog(config.scene_config_path),
@@ -481,6 +487,7 @@ def resume_scene(config, run_dir, *, until="usd"):
                 json.loads(Path(path).read_text()), int(index), settings.geometry, settings.placement)
                 for index, path in sorted(floors.items(), key=lambda pair: int(pair[0]))]
             state.portable["structure_results"] = cached_results
+            message(f"复用已有结构：{len(floors)} 层")
             continue
         if name == "objects" and until in {"layout", "stairs", "usd"} and settings.procedural is None and completed and all(
                 (run_dir / f"floor_{index}/scene_selected.json").is_file() for index in floors):
@@ -493,6 +500,7 @@ def resume_scene(config, run_dir, *, until="usd"):
                                      state.portable["stair_access"].get(scene["floor_index"], {}), settings.placement),
                 resources.assets) for scene in state.portable["scenes"]]
             state.portable["objects_results"] = cached_results
+            message(f"复用已有资产选型：{len(floors)} 层")
             continue
         if name == "layout" and until in {"stairs", "usd"} and settings.procedural is None and all(
                 (run_dir / f"floor_{index}/scene.json").is_file() for index in floors):
@@ -507,8 +515,11 @@ def resume_scene(config, run_dir, *, until="usd"):
                                 "floor_height_m", "selected_objects")) for old, new in zip(cached, state.portable["scenes"]))):
                 state.portable["scenes"] = cached
                 state.portable["floor_results"] = floor_results
+                message(f"复用已有家具摆放：{len(floors)} 层")
                 continue
-        state = action(state)
+        with step(SCENE_PROGRESS.get(name, name), heartbeat=name in SCENE_PROGRESS,
+                  stage=SCENE_PROGRESS.get(name), level="INFO" if name in SCENE_PROGRESS else "DEBUG"):
+            state = action(state)
         if name == until:
             break
     return state

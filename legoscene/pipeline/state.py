@@ -34,6 +34,7 @@ class PipelineConfig:
     llm_config_path: str = "config/llm.json"
     scene_config_path: Optional[str] = None
     empty_building: bool = False
+    log_level: str = "INFO"
     recursion_limit: int = 1000
     portable_floor_height: Optional[float] = None
     random_seed: Optional[int] = 42

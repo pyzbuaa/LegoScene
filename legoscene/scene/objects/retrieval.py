@@ -36,7 +36,7 @@ class ObjectRetriever:
         if self._ready:
             return
         if self.index.encoder is None:
-            with step("加载 CLIP/SBERT 检索模型", heartbeat=True):
+            with step("加载 CLIP/SBERT 检索模型", heartbeat=True, stage="资产选型", substage="模型加载"):
                 self.index.encoder = FeatureEncoder(device=self.index.device, offline=True)
         encoder = self.index.encoder
         self.clip_model = encoder.clip_model

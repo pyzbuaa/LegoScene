@@ -5,6 +5,7 @@ Preserves topology and energy scoring, spur cleanup and gap filling.
 
 from __future__ import annotations
 
+from ..progress import debug_print as print
 import math
 import random
 import json

@@ -5,6 +5,7 @@ Only the helpers needed to plan cut rounds are migrated; no geometry execution.
 
 from __future__ import annotations
 
+from ..progress import debug_print as print
 import json
 import os
 from collections import defaultdict, deque

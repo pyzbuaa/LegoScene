@@ -1,6 +1,7 @@
 """
 Debug utilities module for floor-object placement visualization and diagnostics.
 """
+from ...progress import debug_print as print
 import os
 import time
 from typing import Dict, List, Optional, Any, Tuple

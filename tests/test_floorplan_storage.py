@@ -13,7 +13,7 @@ def test_outline_json_is_in_temp_and_preview_is_outside(tmp_path, monkeypatch):
     monkeypatch.delenv("PORTABLE_OUTLINE_POOL_DIR", raising=False)
     state = run_pipeline(make_config("office", output_dir=str(tmp_path), portable_outline_seed=42), until="outline")
     root = Path(state.portable["root_run_dir"])
-    assert set(path.name for path in root.iterdir()) == {"temp", "floor_polygon.png"}
+    assert set(path.name for path in root.iterdir()) == {"temp", "floor_polygon.png", "run.log", "error.log"}
     assert Path(state.portable["layout_json"]) == root / "temp/floor_polygon.json"
     assert Path(state.portable["layout_json"]).is_file()
     assert Path(state.portable["layout_png"]).is_file()

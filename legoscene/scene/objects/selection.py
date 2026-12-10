@@ -1,4 +1,5 @@
 """MANSION ObjectSelector; only resource loading is adapted locally."""
+from ...progress import debug_print as print
 import ast
 import copy
 import json

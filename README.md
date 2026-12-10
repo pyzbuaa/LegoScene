@@ -213,6 +213,8 @@ uv run --extra assets --extra retrieval python scripts/run.py \
 
 `--scene-config` 指定资产库、建筑需求、楼层数、面积、几何和灯光配置；使用 ArtVIP 时替换为准备好的 `config/scene.json`。`--llm-config` 指定模型配置，`--until usd` 执行到最终 USD 导出。
 
+终端开头用独立框线展示本次执行的主阶段及子阶段；运行日志固定显示 `[主阶段/子阶段][楼层][房间]`，例如 `[资产选型/审核][F1][restrooms]`，并发输出也能看出任务归属。长任务每 10 秒用 `......` 汇总一次当前活动，重复警告合并显示。需要查看详细选型与求解过程时，在命令末尾加 `--log-level DEBUG`；也可使用 `WARNING` 或 `ERROR` 进一步减少输出。日志级别只控制终端，完整诊断始终追加到运行目录的 `run.log`，异常堆栈写入 `error.log`。LLM 输入在请求前保存到 `logs/llm/<编号>.request.json`，原始响应保存到对应 `.response.txt`，解析失败也保留；恢复运行时继续编号。终端失败时显示原因和错误日志路径，CLI 返回非零退出码。
+
 室内门连接优先生成配置尺寸的门洞。共享墙段放不下标准门洞及两端净距时，若拆墙后的连续通道净宽达到 `2 × (placement.robot_radius_m + placement.wall_clearance_m)`，程序会移除对应共享墙段并记录为开放连接；通道仍太窄则报错。拆除只影响选中的共享墙段，保留相邻墙体；外门和楼梯入口继续使用原有尺寸要求。转换记录保存在 `structure.json` 的 `door_connection_fallbacks` 中，恢复运行时也使用同样规则。
 
 本次结果保存在 `<building.output_dir>/<需求名称>_<时间戳>/`，终端最后输出 `[LegoScene] USD scene: .../scene.usda`。主要产物如下，`<n>` 表示楼层编号：
@@ -232,6 +234,7 @@ uv run --extra assets --extra retrieval python scripts/run.py \
 | `structure_summary.json`、`objects_summary.json`、`floor_summary.json`、`stairs_summary.json` | 各阶段的完成状态与失败信息。 |
 | 根目录及 `floor_<n>/` 下的 PNG | 建筑轮廓、拓扑及户型生长等可视化图片。 |
 | `temp/` | 原始模型响应、中间规划文件、阶段快照和调试诊断。 |
+| `run.log`、`error.log`、`logs/llm/` | 完整运行诊断、错误堆栈及逐次模型输入输出；恢复运行时保留已有记录。 |
 
 
 ## 导航数据生成

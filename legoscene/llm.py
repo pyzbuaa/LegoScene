@@ -9,7 +9,7 @@ from urllib.request import getproxies, proxy_bypass
 
 from openai import BadRequestError, DefaultHttpxClient, OpenAI
 
-from .progress import message, step
+from .progress import archive_llm_request, message, step
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -77,7 +77,9 @@ class OpenAIWrapper:
         if self.thinking is not None:
             params["extra_body"] = {"thinking": {"type": self.thinking}}
 
-        with step(f"LLM 请求（{self.model_name}）", heartbeat=True):
+        archive = archive_llm_request(params)
+        with step(f"LLM 请求（{self.model_name}）", heartbeat=True, level="DEBUG") as task:
+            task.update("等待模型响应")
             try:
                 response = self.client.chat.completions.create(**params)
             except BadRequestError as exc:
@@ -92,5 +94,7 @@ class OpenAIWrapper:
             text = response.choices[0].message.content
             if text is None:
                 raise ValueError("LLM returned no text content")
-            message(f"LLM 响应已返回，{len(text)} 字符")
+            if archive is not None:
+                archive.with_suffix(".response.txt").write_text(text, encoding="utf-8")
+            message(f"LLM 响应已返回，{len(text)} 字符", level="DEBUG")
         return text

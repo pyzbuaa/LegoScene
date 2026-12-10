@@ -320,9 +320,9 @@ def test_graph_floorplan_multiround_and_copy(tmp_path, monkeypatch, planning_fil
     text = next(item["text"] for item in calls[-1][1]["content"] if item["type"] == "text")
     assert "cut/expand round 2" in text
     output = capsys.readouterr().out
-    assert "[开始] 流水线 > 房间几何生长 > 轮次 2 种子规划" in output
-    assert "轮次 2 几何生长" in output
-    assert "finalize_copy_floor_2" in output
+    assert "[户型规划/种子规划 2/2][F1][zone] 开始" in output
+    assert "[户型规划/几何生长 2/2][F1][zone]" in output
+    assert "[户型规划/复用][F2] 复用 F1 户型" in output
 
 
 @pytest.mark.parametrize("response", ["invalid JSON", "[]"])

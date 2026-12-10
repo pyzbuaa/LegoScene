@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ..progress import debug_print as print
 import json
 import os
 import shutil
@@ -11,7 +12,7 @@ from typing import Any, Dict, List, Optional
 from ..layout.seed_expand import search_best_growth, visualize_layout_json
 from ..planning.seed_specs import build_room_specs_from_seeds, compute_round_topology_constraints
 from ..planning.seeds import generate_seed_plan_bbox
-from ..progress import step
+from ..progress import message, step
 from .state import GraphState, PipelineState
 
 def load_json_safely(path: Optional[str]) -> Optional[Dict[str, Any]]:
@@ -397,6 +398,7 @@ def _wrap_finalize_copy_floor(floor_idx: int):
             "copied_from": copy_from,
             "floorplan_json": ref.get("floorplan_json") or str(run_dir / "floorplan.json"),
         }
+        message(f"复用 F{copy_from} 户型", floor=floor_idx, stage="户型规划", substage="复用")
         return {"pipeline": ps}
 
     _fn.__name__ = f"finalize_copy_floor_{floor_idx}"
@@ -467,7 +469,9 @@ def portable_llm_growth(state: PipelineState) -> PipelineState:
             json.dump(layout_obj, f, ensure_ascii=False, indent=2)
         current_layout_path = layout_for_round
 
-        with step(f"轮次 {round_id} 种子规划（父空间 {parent}）", heartbeat=True):
+        with step(f"种子规划 {round_id}/{len(rounds_sorted)}", heartbeat=True,
+                  floor=state.portable.get("current_floor"), room=str(parent), stage="户型规划",
+                  substage=f"种子规划 {round_id}/{len(rounds_sorted)}"):
             res_seed = generate_seed_plan_bbox(
                 layout_json=str(current_layout_path),
                 parent_id=str(parent),
@@ -505,7 +509,9 @@ def portable_llm_growth(state: PipelineState) -> PipelineState:
 
         expand_json = run_dir / f"round{round_id}_llm_expand.json"
         expand_png = run_dir / f"round{round_id}_llm_expand.png"
-        with step(f"轮次 {round_id} 几何生长", heartbeat=True):
+        with step(f"几何生长 {round_id}/{len(rounds_sorted)}", heartbeat=True,
+                  floor=state.portable.get("current_floor"), room=str(parent), stage="户型规划",
+                  substage=f"几何生长 {round_id}/{len(rounds_sorted)}"):
             res_expand = search_best_growth(
                 boundary,
                 specs,
