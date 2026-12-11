@@ -13,7 +13,7 @@ from ...pipeline.state import GraphState
 from ...progress import message, step, warning
 from ..common import save_json
 from ..layout import footprint
-from ..objects.metadata import catalog_database
+from ..objects.metadata import catalog_database, exclude_toilets
 from .floor_objects import FloorObjectGenerator
 
 
@@ -107,6 +107,8 @@ def place_scene_floors(state):
         index = scene["floor_index"]
         local = copy.copy(state)
         local.scene = json.loads((root / f"floor_{index}" / "scene_selected.json").read_text())
+        catalog = state.resources.assets
+        exclude_toilets(local.scene, getattr(catalog, "annotations", getattr(catalog, "records", {})))
         graph = StateGraph(GraphState)
         name = add_floor_node(graph, state, retriever, index, root)
         graph.set_entry_point(name)

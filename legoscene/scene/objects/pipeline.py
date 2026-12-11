@@ -10,6 +10,7 @@ from langgraph.graph import StateGraph
 from ...pipeline.state import GraphState
 from ...progress import message, step, warning
 from ..common import save_json
+from .metadata import exclude_toilets
 from .selection import ObjectSelector
 from .refinement import ObjectRefiner
 from .retrieval import ObjectRetriever
@@ -27,6 +28,7 @@ def build_selection_graph(selector, refiner, index, directory):
         plan, selected = selector.select_objects(scene, "N/A")
         scene["object_selection_plan"] = plan
         scene["selected_objects"] = selected
+        exclude_toilets(scene, getattr(selector, "database", {}))
         save_json(directory / "scene_05_select_objects.json", scene)
         return state
 
@@ -35,6 +37,7 @@ def build_selection_graph(selector, refiner, index, directory):
         scene["debug_dir"] = str(directory)
         state["pipeline"].scene = refiner.refine_objects(
             scene, scene["object_selection_plan"], scene["selected_objects"], "N/A")
+        exclude_toilets(state["pipeline"].scene, getattr(refiner, "database", {}))
         save_json(directory / "scene_05b_refine_objects.json", state["pipeline"].scene)
         return state
 
@@ -124,6 +127,8 @@ def run_floor(state, local_scene, retriever):
 
 def apply_selection(scene, native, catalog):
     """Adapt final IDs to existing measured-USD layout records, after selection."""
+    native = exclude_toilets(copy.deepcopy(native),
+        getattr(catalog, "annotations", getattr(catalog, "records", {})))
     result = copy.deepcopy(scene)
     result["object_selection_plan"] = copy.deepcopy(native["object_selection_plan"])
     result["selected_objects"] = []

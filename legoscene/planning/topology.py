@@ -28,6 +28,7 @@ import matplotlib.pyplot as plt
 
 from ..llm import OpenAIWrapper
 from ..progress import step
+from .room_policy import NO_WASHROOMS, exclude_washrooms, exclude_washroom_topology
 
 try:
     from shapely.geometry import Polygon  # type: ignore
@@ -73,6 +74,7 @@ class TopologyBubblePlanner:
                 {"role": "user", "content": prompt},
             ]
 
+        messages[0]["content"] += "\n" + NO_WASHROOMS
         try:
             text = self.llm.chat(
                 messages,
@@ -708,7 +710,7 @@ class TopologyBubblePlanner:
                            workers: Optional[int] = None, user_requirement: Optional[str] = None) -> Dict[int, Dict[str, str]]:
         # run sequentially to avoid backend/thread issues
 
-        program = self._load_json(program_json)
+        program = exclude_washrooms(self._load_json(program_json))
         floor1_layout = self._load_json(floor1_json)
         others_layout = self._load_json(others_json) if others_json else None
 
@@ -744,6 +746,7 @@ class TopologyBubblePlanner:
                 topo = self.ask_llm(prompt, img_path, raw_prefix=raw_prefix)
                 if topo is None:
                     raise RuntimeError(f"LLM failed to produce topology JSON for floor {idx}")
+                topo = exclude_washroom_topology(topo)
                 # Area enforcement using floor layout main area as GFA
                 try:
                     gfa = float((layout.get("nodes", {}).get("main", {}) or {}).get("area", 0.0))

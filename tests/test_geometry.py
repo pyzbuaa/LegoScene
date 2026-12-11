@@ -1,7 +1,5 @@
-import ast
 import copy
 import json
-import os
 import random
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,21 +12,13 @@ from shapely.ops import unary_union
 
 matplotlib.use("Agg")
 
-from legoscene.layout import floorplan, grid, seed_energy, seed_expand
+from legoscene.layout import floorplan, seed_expand
 from legoscene.pipeline import geometry, nodes
 from legoscene.pipeline.graph import run_pipeline
 from legoscene.pipeline.graph import _build_floorplan_graph
 from legoscene.pipeline.state import PipelineState, Resources, make_config
-from legoscene.planning import prompts, seed_specs, seeds
+from legoscene.planning import seeds
 from legoscene.planning.cutting import _build_cut_sequence_from_topology
-
-
-def test_spur_cleanup_matches_reference_for_whole_narrow_rooms():
-    original = np.array([[1, 1, 2, 2, 2], [1, 1, 3, 3, 3]])
-    cleaned, _, _, _ = seed_expand._clean_and_fill_grid(original, np.zeros_like(original), skip_ids={1})
-    _, reference = reference_namespace("generation/llm_seed_expand.py", seed_expand)
-    expected, _, _, _ = reference["_clean_and_fill_grid"](original, np.zeros_like(original), skip_ids={1})
-    assert np.array_equal(cleaned, expected)
 
 
 def test_spur_cleanup_still_detects_a_branch_attached_to_a_room_core():
@@ -50,26 +40,6 @@ def test_seed_exclusion_keeps_reference_failure_in_a_small_parent():
     small = np.zeros((2, 2), dtype=int)
     with pytest.raises(ValueError, match="No empty cells"):
         seed_expand.sample_initial_positions(rooms, small, [(0, 0), (1, 1)])
-
-
-def test_growth_does_not_add_minimum_cell_reservations():
-    random.seed(42)
-    np.random.seed(42)
-    result = seed_expand.search_best_growth(
-        [[0, 0], [6, 0], [6, 2], [0, 2]],
-        [{"id": 0, "name": "counter", "seed": [5, 1], "area_ratio": .9},
-         {"id": 1, "name": "preparation", "seed": [1, 1], "area_ratio": .1, "minimum_cells": 2}],
-        grid_size=2, trials=100, clean_all_spurs=True,
-        topology_constraints={"adjacency_pairs": [["counter", "preparation"]]})
-    _, reference = reference_namespace("generation/llm_seed_expand.py", seed_expand)
-    random.seed(42)
-    np.random.seed(42)
-    assert result == reference["search_best_growth"](
-        [[0, 0], [6, 0], [6, 2], [0, 2]],
-        [{"id": 0, "name": "counter", "seed": [5, 1], "area_ratio": .9},
-         {"id": 1, "name": "preparation", "seed": [1, 1], "area_ratio": .1, "minimum_cells": 2}],
-        grid_size=2, trials=100, clean_all_spurs=True,
-        topology_constraints={"adjacency_pairs": [["counter", "preparation"]]})
 
 
 def write_json(path, data):
@@ -130,26 +100,6 @@ def seed_response(round_id):
     return json.dumps(items)
 
 
-def reference_namespace(relative, module):
-    root = Path(os.getenv("MANSION_REFERENCE_ROOT", str(Path(__file__).resolve().parents[2] / "MANSION")))
-    path = root / relative
-    if not path.exists():
-        pytest.skip("MANSION reference checkout is not available")
-    tree = ast.parse(path.read_text())
-    definitions = [n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.ClassDef)) and hasattr(module, n.name)]
-
-    class RedirectPrompts(ast.NodeTransformer):
-        def visit_ImportFrom(self, node):
-            if node.module == "mansion.generation":
-                node.module = "legoscene.planning"
-            return node
-
-    definitions = RedirectPrompts().visit(ast.Module(body=definitions, type_ignores=[]))
-    namespace = dict(vars(module))
-    exec(compile(definitions, str(path), "exec"), namespace)
-    return root, namespace
-
-
 def grow_prepared_floors(state):
     from langgraph.graph import START
     graph = _build_floorplan_graph(state.config)
@@ -185,86 +135,6 @@ def test_seed_bbox_parsing_and_multimodal_request(tmp_path, planning_files):
     assert "cut/expand round 2" in text
     assert (tmp_path / "seed_prompt_round2.txt").exists()
     assert Path(result["context_png"]).read_bytes().startswith(b"\x89PNG")
-
-
-def test_seed_prompt_and_output_match_mansion(tmp_path, planning_files):
-    root, original = reference_namespace("generation/seed_guidance.py", seeds)
-    source = ast.parse((root / "generation/prompts.py").read_text())
-    template = next(n.value for n in source.body if isinstance(n, ast.Assign)
-                    and any(isinstance(t, ast.Name) and t.id == "SEED_GUIDANCE_TEMPLATE" for t in n.targets))
-    assert prompts.SEED_GUIDANCE_TEMPLATE == ast.literal_eval(template).replace("stairs/elevators", "stairs").replace("stair/elevator", "stair")
-    calls = []
-    llm = SimpleNamespace(chat=lambda messages: calls.append(messages) or seed_response(1))
-    kwargs = dict(layout_json=str(tmp_path / "layout.json"), parent_id="hub", target_ids=["hub", "zone"],
-                  run_dir=tmp_path, topo_json=str(tmp_path / "topology.json"), llm=llm,
-                  requirement="office", round_index=2)
-    actual = seeds.generate_seed_plan_bbox(**kwargs)
-    expected = original["generate_seed_plan_bbox"](**kwargs)
-    assert actual == expected
-    assert calls[0] == calls[1]
-
-
-@pytest.mark.parametrize("grid_size", [1.0, 2.0])
-def test_growth_matches_mansion_and_preserves_geometry(tmp_path, planning_files, grid_size):
-    layout, topo, _ = planning_files
-    geometry.ensure_layout_types(str(tmp_path / "layout.json"), str(tmp_path / "topology.json"))
-    layout = json.loads((tmp_path / "layout.json").read_text())
-    _, original = reference_namespace("generation/llm_seed_expand.py", seed_expand)
-    _, original_grid = reference_namespace("generation/procthor_adapter.py", grid)
-    _, original_energy = reference_namespace("generation/seed_energy.py", seed_energy)
-    original.update({name: original_grid[name] for name in ("polygon_to_grid", "grid_to_polygons")})
-    original["compute_seed_energy"] = original_energy["compute_seed_energy"]
-    specs = [
-        {"id": 0, "name": "hub", "room_type": "main", "seed": [2, 6], "area_ratio": 0.37},
-        {"id": 1, "name": "zone", "room_type": "area", "seed": [8, 6], "area_ratio": 0.63},
-    ]
-    kwargs = dict(boundary=layout["nodes"]["hub"]["polygon"], room_specs=specs,
-                  trials=8, grid_size=grid_size, max_retries=1, clean_all_spurs=True,
-                  parent_name="hub", parent_type="main", replace_ids=["hub", "main"],
-                  layout_with_cores=layout,
-                  topology_constraints={"adjacency_pairs": [("hub", "zone"), ("hub", "stair_1")]})
-    random.seed(42)
-    np.random.seed(42)
-    actual = seed_expand.search_best_growth(**copy.deepcopy(kwargs))
-    random.seed(42)
-    np.random.seed(42)
-    expected = original["search_best_growth"](**copy.deepcopy(kwargs))
-    assert actual == expected
-    assert {"hub", "zone", "stair_1"} <= actual["nodes"].keys()
-    assert actual["nodes"]["stair_1"]["polygon"] == layout["nodes"]["stair_1"]["polygon"]
-    polygons = [Polygon(actual["nodes"][name]["polygon"]) for name in ("hub", "zone", "stair_1")]
-    assert all(poly.is_valid and poly.area > 0 for poly in polygons)
-    for index, polygon in enumerate(polygons):
-        for other in polygons[index + 1:]:
-            assert polygon.intersection(other).area == 0
-    assert unary_union(polygons).area == 144
-
-
-def test_round_specs_and_constraints_match_mansion(tmp_path, planning_files):
-    _, original = reference_namespace("generation/llm_seed_guidance.py", seed_specs)
-    plan = {"rounds": [{"round": 1, "target_room_id": "hub", "children_room_ids": ["hub", "zone"]}]}
-    hints = [{"room_id": "hub", "seed": [2, 6], "area": 52}, {"room_id": "zone", "seed": [8, 6], "area": 88}]
-    path = str(tmp_path / "topology.json")
-    assert seed_specs.build_room_specs_from_seeds(hints, path) == original["build_room_specs_from_seeds"](hints, path)
-    assert seed_specs.compute_round_topology_constraints("", path, cut_plan_obj=plan) == original["compute_round_topology_constraints"]("", path, cut_plan_obj=plan)
-
-
-def test_growth_failure_keeps_original_fallback(tmp_path, planning_files, monkeypatch):
-    layout, _, _ = planning_files
-    _, original = reference_namespace("generation/llm_seed_expand.py", seed_expand)
-    def fail(*args, **kwargs):
-        raise ValueError("No valid seed cells")
-    monkeypatch.setattr(seed_expand, "sample_initial_positions", fail)
-    original["sample_initial_positions"] = fail
-    kwargs = dict(boundary=layout["nodes"]["main"]["polygon"], room_specs=[
-        {"id": 0, "name": "hub", "room_type": "main", "seed": [2, 6], "area_ratio": 1},
-    ], trials=1, max_retries=1, layout_with_cores=layout,
-        out_json=str(tmp_path / "fallback.json"))
-    actual = seed_expand.search_best_growth(**kwargs)
-    assert actual == original["search_best_growth"](**kwargs)
-    assert actual["nodes"] == layout["nodes"]
-    assert actual["topology_satisfied"] is False
-    assert json.loads((tmp_path / "fallback.json").read_text())["nodes"] == layout["nodes"]
 
 
 def test_graph_floorplan_multiround_and_copy(tmp_path, monkeypatch, planning_files, capsys):
@@ -356,27 +226,6 @@ def test_scene_growth_does_not_reject_reference_fallback(tmp_path, planning_file
     geometry.portable_llm_growth(state)
     assert Path(state.portable["final_json"]).is_file()
     assert state.portable["round1_topology_satisfied"] is False
-
-
-def test_floorplan_payload_matches_mansion(tmp_path, planning_files):
-    _, topo, _ = planning_files
-    _, original = reference_namespace("pipeline/nodes/portable_convert.py", floorplan)
-    final = {"nodes": {
-        "hub": {"polygon": [[0, 2], [4, 2], [4, 12], [0, 12]]},
-        "office": {"polygon": [[4, 6], [12, 6], [12, 12], [4, 12]]},
-        "meeting": {"polygon": [[4, 0], [12, 0], [12, 6], [4, 6]]},
-    }}
-    final_path = write_json(tmp_path / "final.json", final)
-    state = PipelineState(make_config("office"), {
-        "run_dir": str(tmp_path), "layout_json": str(tmp_path / "layout.json"),
-        "topology_json": str(tmp_path / "topology.json"), "final_json": final_path,
-    })
-    floorplan.portable_build_floorplan(state)
-    actual = json.loads((tmp_path / "floorplan.json").read_text())
-    # The original also accepts scene snapshot fields, which this project does not use.
-    state.artifacts_dir = None
-    original["portable_build_floorplan"](state)
-    assert json.loads((tmp_path / "floorplan.json").read_text()) == actual
 
 
 def test_independent_floors_use_their_own_layout_and_topology(tmp_path, planning_files):

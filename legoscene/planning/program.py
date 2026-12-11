@@ -57,6 +57,7 @@ from copy import deepcopy
 from typing import Any, Dict, List, Optional
 
 from ..llm import OpenAIWrapper
+from .room_policy import NO_WASHROOMS, exclude_washrooms
 
 try:
     from shapely.geometry import Polygon  # type: ignore
@@ -308,7 +309,7 @@ class BuildingProgramPlanner:
         prompt = self._build_prompt(user_requirement, floors, include_materials=include_materials)
         # Build messages; include image only if provided and exists
         messages: List[Dict[str, Any]] = [
-            {"role": "system", "content": "You are a senior architect and building planner."},
+            {"role": "system", "content": "You are a senior architect and building planner. " + NO_WASHROOMS},
         ]
         user_content: List[Dict[str, Any]] = [{"type": "text", "text": prompt}]
         try:
@@ -321,6 +322,8 @@ class BuildingProgramPlanner:
         result = self._chat_and_parse(messages, raw_prefix=raw_prefix, max_tokens=None)
         if result is None:
             print("[Error] LLM did not return valid JSON for building program (after retry)")
+        else:
+            exclude_washrooms(result)
         return result
 
     # ------------------------- Post-processing helpers -------------------------
@@ -450,6 +453,7 @@ class BuildingProgramPlanner:
             print(f"[Error] Failed to load base program for materials: {exc}")
             return None
 
+        exclude_washrooms(program)
         plan = self.ask_llm_materials(program, requirement=requirement, floors=floors)
         if not plan:
             return None

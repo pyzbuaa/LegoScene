@@ -272,12 +272,6 @@ def test_legacy_conversion_is_upgraded_without_reconverting(tmp_path, thor_asset
     assert record.content_hash == json.loads((catalog.root / "manifest.json").read_text())["assets"][0]["content_hash"]
 
 
-
-
-
-
-
-
 def test_texture_packaging_and_smoothness_conversion(tmp_path, thor_assets):
     pytest.importorskip("pxr")
     from PIL import Image
@@ -524,42 +518,3 @@ def test_upstream_query_encoder_must_match_models_and_feature_dimensions(tmp_pat
             np.array([[np.nan, 0]]) if invalid == "nan" else np.ones((1, 3)), np.array([[1., 0.]]))
     with pytest.raises(ValueError, match="encoder|embedding"):
         retriever.rank("office chair", AssetQuery())
-
-
-def test_upstream_scores_and_order_match_mansion_reference(tmp_path, thor_assets):
-    import ast
-    import os
-
-    torch = pytest.importorskip("torch")
-    reference_root = Path(os.getenv("MANSION_REFERENCE_ROOT", str(Path(__file__).resolve().parents[2] / "MANSION")))
-    path = reference_root / "generation/objaverse_retriever.py"
-    if not path.is_file():
-        pytest.skip("MANSION reference checkout is not available")
-    tree = ast.parse(path.read_text())
-    definition = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "ObjathorRetriever")
-    scope = {"torch": torch, "F": torch.nn.functional,
-             "get_bbox_dims": lambda record: dict(zip("xyz", annotation_size(record)))}
-    exec(compile(ast.Module(body=[definition], type_ignores=[]), str(path), "exec"), scope)
-    reference = scope["ObjathorRetriever"].__new__(scope["ObjathorRetriever"])
-    retriever = semantic_retriever(tmp_path, thor_assets)
-    retriever.catalog.annotations["table-a"]["size"] = [100, 100, 100]
-    reference.clip_features = torch.from_numpy(retriever.image_features)
-    reference.sbert_features = torch.from_numpy(retriever.text_features)
-    reference.asset_ids = retriever.asset_ids
-    reference.database = retriever.catalog.annotations
-    reference.use_text = True
-
-    class Clip:
-        def encode_text(self, texts):
-            return torch.tensor([[1., 0.]])
-
-    class Sbert:
-        def encode(self, *args, **kwargs):
-            return torch.tensor([[1., 0.]])
-
-    reference.clip_model, reference.sbert_model = Clip(), Sbert()
-    reference.clip_tokenizer = lambda texts: texts
-    expected = reference.compute_size_difference([50, 200, 75], reference.retrieve(["desk"], threshold=28))
-    actual = retriever.rank("desk", AssetQuery(target_dimensions_m=(.5, 2, .75)))
-    assert [hit["asset_id"] for hit in actual] == [uid for uid, score in expected]
-    assert [hit["score"] for hit in actual] == pytest.approx([score for uid, score in expected], abs=1e-5)

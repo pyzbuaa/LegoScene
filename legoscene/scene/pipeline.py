@@ -14,6 +14,7 @@ from ..llm import OpenAIWrapper
 from ..pipeline.state import PipelineState, Resources
 from ..pipeline.stages import SCENE_PROGRESS, stage_plan
 from ..progress import attach_run_directory, logged_run, message, show_pipeline, step
+from ..planning.room_policy import is_washroom
 from ..procedural.models import ProceduralObject
 from ..procedural.placement import place_objects
 from ..procedural.templates import generate_objects
@@ -259,7 +260,7 @@ def generate_small_objects(state):
 
 
 def validate_layout(scene, settings):
-    errors = []
+    errors = ["excluded_room:" + room["id"] for room in scene["rooms"] if is_washroom(room)]
     objects = scene["floor_objects"] + scene["wall_objects"] + scene["small_objects"]
     asset_count = len(objects)
     objects = objects + [
@@ -458,6 +459,12 @@ def resume_scene(config, run_dir, *, until="usd"):
                                         for path in run_dir.glob("floor_*/floorplan.json")}}
         if not program.is_file() or not manifest["floorplan_jsons"]:
             raise FileNotFoundError("Resume needs building_program.json and floor_N/floorplan.json")
+    for path in manifest["floorplan_jsons"].values():
+        floorplan = json.loads(Path(path).read_text())
+        excluded = [node["id"] for node in floorplan.get("nodes", []) if is_washroom(node)]
+        if excluded:
+            raise ValueError("Saved floorplan contains excluded washrooms: " + ", ".join(excluded)
+                             + "; start a new run to regenerate the room program and floorplans")
     settings = load_scene_config(config.scene_config_path)
     show_pipeline(stage_plan(until, empty_building=config.empty_building,
                              procedural=settings.procedural is not None, resume=True))

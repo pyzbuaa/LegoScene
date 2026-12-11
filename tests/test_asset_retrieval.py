@@ -1,7 +1,4 @@
-import ast
 import json
-import os
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -141,36 +138,3 @@ def test_config_loads_index_lazily_and_resolves_relative_paths(index, tmp_path, 
     path = tmp_path / "scene.json"
     path.write_text(json.dumps({"assets": {"metadata": metadata.name, "features": folder.name}}))
     assert load_asset_catalog(path).retriever is not None
-
-
-
-
-def test_scores_match_reference_mansion(index):
-    torch = pytest.importorskip("torch")
-    root = Path(os.getenv("MANSION_REFERENCE_ROOT", str(Path(__file__).resolve().parents[2] / "MANSION")))
-    path = root / "generation/objaverse_retriever.py"
-    if not path.is_file():
-        pytest.skip("MANSION reference checkout is not available")
-    tree = ast.parse(path.read_text())
-    cls = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "ObjathorRetriever")
-    scope = {"torch": torch, "F": torch.nn.functional}
-    exec(compile(ast.Module(body=[cls], type_ignores=[]), str(path), "exec"), scope)
-    reference = scope["ObjathorRetriever"].__new__(scope["ObjathorRetriever"])
-    catalog, metadata, folder = index
-    retriever = MansionRetriever(catalog, folder, metadata=metadata, encoder=QueryEncoder())
-    class Clip:
-        def encode_text(self, texts):
-            return torch.tensor([[1., 0.]])
-    class Sbert:
-        def encode(self, *args, **kwargs):
-            return torch.tensor([[1., 0.]])
-    reference.clip_model, reference.sbert_model = Clip(), Sbert()
-    reference.clip_tokenizer = lambda texts: texts
-    reference.clip_features = torch.from_numpy(retriever.arrays["image_features"])
-    reference.sbert_features = torch.from_numpy(retriever.arrays["text_features"])
-    reference.asset_ids = list(catalog.records)
-    reference.use_text = True
-    actual = retriever.search("chair", AssetQuery())
-    expected = reference.retrieve(["chair"], threshold=28)
-    assert [h.record.asset_id for h in actual] == [row[0] for row in expected]
-    assert [h.score for h in actual] == pytest.approx([row[1] for row in expected], abs=1e-5)

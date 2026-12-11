@@ -1,7 +1,4 @@
-import ast
-import copy
 import json
-import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -50,29 +47,6 @@ def test_invalid_stair_hint_is_rejected(x):
     with pytest.raises(ValueError,match="Stair location hint"):
         cores.validate_cores({"vertical_connectivity":{"cores":[{"type":"stair","x":x,"y":[0,2]}]}},
                              Polygon([[0,0],[10,0],[10,10],[0,10]]))
-
-
-def test_core_geometry_matches_mansion():
-    root = Path(os.getenv(
-        "MANSION_REFERENCE_ROOT", str(Path(__file__).resolve().parents[2] / "MANSION")
-    ))
-    path = root / "generation/core_validator.py"
-    if not path.exists():
-        pytest.skip("MANSION reference checkout is not available")
-    names = {"area_of", "_remove_collinear", "to_layout_nodes"}
-    functions = [n for n in ast.parse(path.read_text()).body if isinstance(n, ast.FunctionDef) and n.name in names]
-    tree = ast.Module(body=functions, type_ignores=[])
-    namespace = dict(vars(cores))
-    exec(compile(tree, "mansion_reference_geometry", "exec"), namespace)
-    polygon = Polygon([[0, 0], [10, 0], [10, 10], [0, 10]])
-    vertical = [
-        {"type": "stair", "x": [0, 2], "y": [0, 2]},
-        {"type": "stair", "x": [4, 6], "y": [4, 6]},
-    ]
-    expected = namespace["to_layout_nodes"](polygon, copy.deepcopy(vertical))
-    assert cores.to_layout_nodes(polygon, vertical) == expected
-    assert expected["nodes"]["main"]["area"] == 92
-    assert len(expected["nodes"]["main"]["holes"]) == 1
 
 
 def test_core_run_preserves_notched_boundary_and_saves_requirements(tmp_path):

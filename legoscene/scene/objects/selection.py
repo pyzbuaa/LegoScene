@@ -55,12 +55,7 @@ class ObjectSelector:
         self.door_data = {}
 
         # Special asset mapping: For some specific items, use the specified asset ID directly instead of retrieving
-        # Scenarios such as toilet kits with stalls for public restrooms
-        self.special_asset_mapping = {
-            "toilet_suite": "toilet-suite",  # Public restroom with cubicle toilet
-            "toilet suite": "toilet-suite",
-            "toiletsuite": "toilet-suite",
-        }
+        self.special_asset_mapping = {}
         
         print(f"🔧 ObjectSelector initialized (multiprocessing: {'enabled' if self.multiprocessing else 'disabled'})")
 

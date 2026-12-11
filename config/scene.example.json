@@ -6,7 +6,7 @@
     "retrieval_threshold": 28
   },
   "building": {
-    "requirement": "2-story small office building with public restrooms, open office area, and conference room",
+    "requirement": "2-story small office building with open office area and conference room",
     "floors": 2,
     "area_m2": 200,
     "outline_seed": 42,

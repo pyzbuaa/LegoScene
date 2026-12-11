@@ -242,6 +242,23 @@ uv run --extra assets --extra retrieval python scripts/run.py \
 当前只支持单层数据生成。   
 按以下顺序执行：**单层导航地图 → 目标与轨迹采样 → 第一视角观测 → 导航指令 → 数据集导出**。前三步使用 Isaac Sim 自带的 Python；指令生成和数据集导出使用项目的 uv 环境。
 
+完成资产库、LLM 配置及下述 Isaac Sim Python 依赖准备后，可一键执行场景生成及全部数据生成步骤：
+
+```bash
+ISAAC_SIM=/path/to/isaac-sim bash scripts/run_demo.sh
+```
+
+默认使用 `config/scene.objaverse.example.json` 生成整栋场景，为第 `1` 层生成中文导航数据，沿用采样示例的最多 `5` 条轨迹限制。结果统一保存到 `<building.output_dir>/demo_<时间戳>_<进程号>/`，最终数据集位于其中的 `vln_dataset/`。任一步失败立即停止并保留已有产物。
+
+可通过环境变量更换配置及楼层，例如使用 ArtVIP 配置：
+
+```bash
+ISAAC_SIM=/path/to/isaac-sim SCENE_CONFIG=config/scene.json \
+  FLOOR=1 LANGUAGE=zh bash scripts/run_demo.sh
+```
+
+支持 `LLM_CONFIG`、`NAV_CONFIG`、`SAMPLING_CONFIG`、`OBSERVATION_CONFIG` 和 `RUN_NAME`；相对路径以项目根目录为准。指令生成要求配置 KIMI 多模态模型。执行 `bash scripts/run_demo.sh --help` 查看完整用法。
+
 以下命令在项目根目录、同一终端中依次执行。先填写已生成的场景目录和 Isaac Sim 安装目录：
 
 ```bash
@@ -344,7 +361,7 @@ uv pip install --python "$ISAAC_SIM/kit/python/bin/python3" \
 | `--observation-config` | 指定终点相机和目标可见性要求；传入后，采样时即渲染检查目标。省略时只做几何检查。 |
 | `seed` | 随机种子，默认 `1025`。 |
 | `episodes_per_target` | 每个筛选后的**关系目标**最多采几条，默认 `5`，范围 `1～5`；同一物体可能对应多个关系目标。 |
-| `max_episodes` | 全局成功轨迹数量上限；默认不限制，可自行添加到采样配置中。 |
+| `max_episodes` | 本次采样成功轨迹总数上限。示例设为 `5`，达到后停止采样，便于快速 demo；设为 `null` 或删除该字段则不限制总数。 |
 | `min_path_m`、`max_path_m` | 路线平移距离范围。最小值为 `null` 时使用地图的 `80` 个栅格长度，`0.05` 米分辨率下为 `4` 米；最大值默认 `15` 米。 |
 | `min_goal_distance_m`、`max_goal_distance_m` | 终点候选相对目标包围盒所选面的中心的水平采样半径，默认均为 `1.5` 米。 |
 | `target_ids` | 可选的目标 USD 实例路径列表；空列表表示不额外限定实例。 |
@@ -356,6 +373,8 @@ uv pip install --python "$ISAAC_SIM/kit/python/bin/python3" \
 目标选择和起终点候选采样沿用 VLNTube 流程。
 
 未写出的参数使用默认值。`episodes_per_target=1` 控制每个关系目标的数量，`max_episodes=1` 才控制全局最多一条；实际仍须找到有效路线。
+
+快速 demo 可将 `max_episodes` 设为 `1`，只生成一条成功轨迹；若希望展示多个目标，可同时将 `episodes_per_target` 设为 `1`、`max_episodes` 设为 `5`，每个关系目标最多一条，总计最多五条。该上限减少路径规划和后续渲染的工作量，物体关系图仍会完整构建；若难以找到有效路线，采样仍可能耗时。
 
 `$TASKS_DIR` 主要产物：
 

@@ -1,4 +1,4 @@
-"""Verbatim MANSION object selection and refinement prompts."""
+"""MANSION object prompts with toilets excluded from generated scenes."""
 
 object_selection_prompt_new_1 = """You are an experienced room designer, please assist me in selecting large *floor*/*wall* objects and small objects on top of them to furnish the room. You need to select appropriate objects to satisfy the customer's requirements.
 You must provide a description and desired size for each object since I will use it to retrieve object. If multiple items are to be placed in the room with the same description, please indicate the quantity and variance_type ("same" if they should be identical, otherwise "varied").
@@ -126,26 +126,9 @@ Here are some guidelines for you:
 5. Seats (chairs/stools/sofas) must be separate floor objects, NOT in objects_on_top. Child items in objects_on_top must be small tabletop/shelf items only (books, mugs, lamps, decorations, electronics like laptops/phones, etc.).
 6. Use objects_on_top to add life and detail to the room - tables should have items on them, shelves should have decorations, desks should have office supplies.
 
-**SPECIAL RULE for Public Restrooms/Toilets**:
-For restrooms, toilets, or bathrooms in PUBLIC buildings (offices, schools, hospitals, shopping malls, airports, train stations, libraries, museums, gyms, stadiums, hotels, etc.), you MUST follow these rules:
-- **IMPORTANT**: The object name MUST be EXACTLY "toilet_suite" (no variations like "toilet_suite_standard", "toilet_stall", etc.). This exact name is required for our asset retrieval system.
-- **toilet_suite is a COMPLETE UNIT** that already includes: partition walls, toilet bowl, toilet paper holder, coat hook, and sanitary bin. You do NOT need to add any items near or inside the toilet stall zone (no extra sanitary_bin, waste_bin, toilet_paper_holder, etc. near toilet_suite).
-- **Focus on OTHER areas** of the restroom instead: vanity/sink counter area, entrance/lobby area, storage lockers, hand dryers, mirrors, etc.
-- Set `placement_type: "matrix"` with `quantity` based on room size.
-- The toilet suite MUST be arranged in a single row against a wall with ZERO gap: matrix(rows=1, cols=N, h_gap=0, v_gap=0). Do NOT use multiple rows. h_gap MUST be 0 because the partitions are already built into the asset.
-- COPY THIS EXAMPLE EXACTLY for public restrooms (only change quantity):
-  ```json
-  "toilet_suite": {
-      "description": "toilet suite",
-      "location": "floor",
-      "size": [166, 200, 141],
-      "quantity": 3,
-      "variance_type": "same",
-      "placement_type": "matrix",
-      "paired_with": null
-  }
-  ```
-- For residential/private bathrooms (single-family homes, apartments, hotel guest rooms), use regular "toilet" instead.
+**Excluded fixtures in all rooms**:
+- Do not select toilets, toilet_suite, toilet stalls, urinals, or commodes in public or private rooms.
+- Furnish restrooms with sinks, vanity counters, mirrors, hand dryers, storage, and bins instead.
 
 Please first use natural language to explain your high-level design strategy for the room type *CURRENT_ROOM_ID*, and then provide your recommendations in a single JSON code block (using ```json ... ``` strictly).
 
@@ -227,7 +210,7 @@ FAILED ITEMS:
 YOUR TASK:
 For each failed item, provide ONE of these solutions:
 1. **alternative_search_terms**: List 2-4 alternative English search terms that might find the intended object
-   - Use more generic terms (e.g., "toilet" -> "bathroom fixture", "WC", "commode")
+   - Use more generic terms (e.g., "adjustable desk lamp" -> "table lamp", "task light")
    - Use different phrasing (e.g., "wall mirror" -> "rectangular mirror", "vanity mirror")
    
 2. **replacement_item**: If the item is too specific, suggest a functionally similar item that is more likely to exist
@@ -240,13 +223,14 @@ IMPORTANT RULES:
 - Only use replacement_item if the original item is truly obscure or specialized
 - Search terms should be in English
 - Be practical - suggest items commonly found in 3D asset libraries
+- Do not suggest toilets, toilet suites, toilet stalls, urinals, or commodes.
 
 OUTPUT FORMAT (JSON ONLY):
 {{
-  "toilet": {{
+  "desk_lamp": {{
     "solution_type": "alternative_search_terms",
-    "alternative_search_terms": ["bathroom toilet", "WC fixture", "ceramic toilet", "lavatory"],
-    "reason": "Original term may be too generic, trying more specific bathroom fixture terms"
+    "alternative_search_terms": ["table lamp", "task light", "reading lamp"],
+    "reason": "Try common lighting terms"
   }},
   "custom_art_piece": {{
     "solution_type": "replacement_item",

@@ -1,6 +1,40 @@
 """MANSION annotation and bounding-box accessors."""
 from typing import Any, Dict
 
+from ...assets.models import normalize_label
+
+
+def is_toilet(*labels):
+    return any(word in {"toilet", "toilets", "toiletsuite", "urinal", "urinals", "commode", "wc"}
+               for label in labels for word in normalize_label(str(label or "")).split())
+
+
+def exclude_toilets(scene, database):
+    """Remove toilet plans and instances, including selections restored from disk."""
+    for room_id, plan in scene.get("object_selection_plan", {}).items():
+        locations = scene.get("selected_objects", {}).get(room_id, {})
+        excluded = {name for name in plan if is_toilet(name)}
+        for entries in locations.values():
+            for name, uid, *_ in entries:
+                asset = database.get(uid, {})
+                category = asset.get("category") if isinstance(asset, dict) else asset.category
+                if is_toilet(name, uid, category):
+                    excluded.add(name.rsplit("-", 1)[0])
+        scene["object_selection_plan"][room_id] = {
+            name: info for name, info in plan.items() if name not in excluded
+        }
+        for info in scene["object_selection_plan"][room_id].values():
+            if "objects_on_top" in info:
+                info["objects_on_top"] = [item for item in info["objects_on_top"]
+                                          if not is_toilet(item.get("object_name"))]
+            if info.get("paired_with") in excluded:
+                info["paired_with"] = None
+                info["placement_type"] = "single"
+        for location, entries in locations.items():
+            locations[location] = [item for item in entries if item[0].rsplit("-", 1)[0] not in excluded]
+    return scene
+
+
 def get_asset_metadata(obj_data: Dict[str, Any]):
     if "assetMetadata" in obj_data:
         return obj_data["assetMetadata"]
@@ -62,4 +96,4 @@ def catalog_database(catalog):
                   "assetMetadata": {"boundingBox": dict(zip("xyz", (r.dimensions_m[0], r.dimensions_m[2], r.dimensions_m[1])))}}
             for uid, r in catalog.records.items() if r.dimensions_m is not None
         }
-    return database
+    return {uid: entry for uid, entry in database.items() if not is_toilet(uid, entry.get("category"))}

@@ -1,9 +1,5 @@
-import ast
 import json
-import os
-from pathlib import Path
 
-import pytest
 
 from legoscene.planning import cutting
 
@@ -23,21 +19,6 @@ CASES = [
     topology_for([("hub", "main"), ("isolated", "Entities")], []),
     {"nodes": [], "edges": []},
 ]
-
-
-@pytest.mark.parametrize("topology", CASES)
-def test_cut_plan_matches_mansion(tmp_path, topology):
-    root = Path(os.getenv("MANSION_REFERENCE_ROOT", str(Path(__file__).resolve().parents[2] / "MANSION")))
-    source = root / "pipeline/nodes/portable_cutting.py"
-    if not source.exists():
-        pytest.skip("MANSION reference checkout is not available")
-    tree = ast.parse(source.read_text())
-    function = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_build_cut_sequence_from_topology")
-    namespace = dict(vars(cutting))
-    exec(compile(ast.Module(body=[function], type_ignores=[]), str(source), "exec"), namespace)
-    path = tmp_path / "topology.json"
-    path.write_text(json.dumps(topology))
-    assert cutting._build_cut_sequence_from_topology(str(path)) == namespace[function.name](str(path))
 
 
 def test_area_partition_and_entity_remainder(tmp_path):

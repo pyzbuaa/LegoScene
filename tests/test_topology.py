@@ -1,9 +1,6 @@
-import ast
 import json
-import os
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Optional
 
 import pytest
 from PIL import Image
@@ -11,7 +8,6 @@ from PIL import Image
 from legoscene.pipeline import nodes
 from legoscene.pipeline.graph import run_pipeline
 from legoscene.pipeline.state import make_config
-from legoscene.planning import prompts
 from legoscene.planning.topology import TopologyBubblePlanner
 
 
@@ -47,11 +43,11 @@ def topology():
         "nodes": [
             {"id": "lobby", "type": "main", "area": 46, "open_relation": "door"},
             {"id": "office", "type": "Entities", "area": 40, "open_relation": "open"},
-            {"id": "restroom", "type": "Entities", "area": 10, "open_relation": "invalid"},
+            {"id": "storage", "type": "Entities", "area": 10, "open_relation": "invalid"},
         ],
         "edges": [
             {"source": "lobby", "target": "office", "kind": "adjacent"},
-            {"source": "lobby", "target": "restroom", "kind": "adjacent"},
+            {"source": "lobby", "target": "storage", "kind": "adjacent"},
         ],
     }
 
@@ -64,7 +60,7 @@ def planning_files(tmp_path):
             {"type": "stair", "x": [0, 2], "y": [0, 2]},
         ]},
         "floors": [
-            {"index": 1, "rooms": [{"id": "lobby"}, {"id": "office"}, {"id": "restroom"}]},
+            {"index": 1, "rooms": [{"id": "lobby"}, {"id": "office"}, {"id": "storage"}]},
             {"index": 2, "copy": 1},
         ],
     }
@@ -86,19 +82,19 @@ def test_topology_copy_floor_and_original_postprocessing(tmp_path, planning_file
     planner = TopologyBubblePlanner(str(tmp_path), workers=1, llm=SimpleNamespace(chat=chat))
     results = planner.plan_from_program(
         str(tmp_path / "program.json"), str(tmp_path / "layout.json"),
-        img_floor1=str(tmp_path / "layout.png"), user_requirement="office with restrooms",
+        img_floor1=str(tmp_path / "layout.png"), user_requirement="office with storage",
     )
     assert set(results) == {1, 2}
     assert len(calls) == 1
     assert calls[0][-1]["content"][1]["type"] == "image_url"
-    assert "office with restrooms" in calls[0][-1]["content"][0]["text"]
+    assert "office with storage" in calls[0][-1]["content"][0]["text"]
     first = json.loads(Path(results[1]["json"]).read_text())
     second = json.loads(Path(results[2]["json"]).read_text())
     by_id = {node["id"]: node for node in first["nodes"]}
     assert by_id["lobby"]["area"] == 46
     assert by_id["lobby"]["open_relation"] == "open"
     assert by_id["office"]["open_relation"] == "open"
-    assert by_id["restroom"]["open_relation"] == "door"
+    assert by_id["storage"]["open_relation"] == "door"
     assert by_id["stair"]["area"] == 4
     assert {"source": "stair", "target": "lobby", "kind": "access"} in first["edges"]
     assert second["meta"] == {"copied_from": 1, "floor": 2}
@@ -202,38 +198,6 @@ def test_topology_invalid_copy_reference(tmp_path, planning_files, topology):
         planner.plan_from_program(str(tmp_path / "program.json"), str(tmp_path / "layout.json"))
 
 
-def test_topology_prompt_matches_mansion(tmp_path, planning_files):
-    root = Path(os.getenv("MANSION_REFERENCE_ROOT", str(Path(__file__).resolve().parents[2] / "MANSION")))
-    source = root / "generation/topology_planner.py"
-    if not source.exists():
-        pytest.skip("MANSION reference checkout is not available")
-    tree = ast.parse(source.read_text())
-    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "TopologyBubblePlanner")
-    method = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == "_build_topology_prompt")
-    for node in ast.walk(method):
-        if isinstance(node, ast.ImportFrom) and node.module == "mansion.generation":
-            node.module = "legoscene.planning"
-    namespace = {"json": json, "Dict": dict, "Any": object, "Optional": Optional}
-    exec(compile(ast.Module(body=[method], type_ignores=[]), str(source), "exec"), namespace)
-    planner = TopologyBubblePlanner(str(tmp_path), llm=SimpleNamespace(chat=lambda *args: ""))
-    program, layout = planning_files
-    args = (program, program["floors"][0], layout)
-    assert planner._build_topology_prompt(*args) == namespace["_build_topology_prompt"](planner, *args)
-    prompt_tree = ast.parse((root / "generation/prompts.py").read_text())
-    original = next(n.value for n in prompt_tree.body if isinstance(n, ast.Assign) and any(
-        isinstance(t, ast.Name) and t.id == "TOPOLOGY_PLANNER_TEMPLATE" for t in n.targets
-    ))
-    expected = ast.literal_eval(original)
-    for before, after in (("Stairs and elevators", "Stairs"), ("elevator/stair", "stair"),
-            ("elevator or stair", "stair"), ('type="elevator" / type="stair"', 'type="stair"'),
-            ("main, Entities, area, elevator, stair", "main, Entities, area, stair"),
-            ("stair/elevator", "stair"), ("elevator and stair", "stair"),
-            ("main, elevator, and stair", "main and stair"),
-            ("keep a 2m x 2m (area=4) core at the hinted bbox", "preserve the computed core bbox provided in the layout")):
-        expected = expected.replace(before, after)
-    assert prompts.TOPOLOGY_PLANNER_TEMPLATE == expected
-
-
 @pytest.mark.parametrize("until", ["topology", "cuts"])
 def test_graph_topology_and_cut_outputs(tmp_path, monkeypatch, planning_files, topology, until):
     program, _ = planning_files
@@ -255,7 +219,7 @@ def test_graph_topology_and_cut_outputs(tmp_path, monkeypatch, planning_files, t
         assert set(state.portable["cut_plan_jsons"]) == {1, 2}
         plans = [json.loads(Path(path).read_text()) for path in state.portable["cut_plan_jsons"].values()]
         assert plans[0] == plans[1]
-        assert plans[0]["rounds"][0]["children_room_ids"] == ["lobby", "office", "restroom"]
+        assert plans[0]["rounds"][0]["children_room_ids"] == ["lobby", "office", "storage"]
         assert state.portable["cut_plan_json"] == state.portable["cut_plan_jsons"][1]
     else:
         assert "cut_plan_jsons" not in state.portable

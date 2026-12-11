@@ -34,7 +34,7 @@ def main():
 
 def execute(args, logs):
     options = dict(
-        requirement="2-story small office building with public restrooms, open office area, and conference room",
+        requirement="2-story small office building with open office area and conference room",
         floors=2,
         area=200,
         output_dir="llm_planning_output",

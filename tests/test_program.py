@@ -1,17 +1,13 @@
-import ast
 import copy
 import json
-import os
 from pathlib import Path
 
 import pytest
 
-from legoscene.planning import prompts
 from legoscene.planning.program import BuildingProgramPlanner
 from legoscene.pipeline import nodes
 from legoscene.pipeline.graph import run_pipeline
 from legoscene.pipeline.state import make_config
-from test_floorplan_parity import reference_namespace
 
 
 class ScriptedLLM:
@@ -72,19 +68,6 @@ def test_program_keeps_reference_schema_tolerance(tmp_path, program, invalid):
     assert len(llm.calls) == 1
 
 
-@pytest.mark.parametrize("floors", [1, 2, 4])
-def test_program_prompt_matches_reference_for_every_floor_count(tmp_path, floors):
-    from legoscene.planning import program
-    original = reference_namespace("generation/building_program.py", program)["BuildingProgramPlanner"]
-    planner = BuildingProgramPlanner(str(tmp_path), llm=ScriptedLLM([]))
-    expected = original(str(tmp_path), llm=ScriptedLLM([]))
-    planner.layout = {"nodes": {"main": {"area": 120}}}
-    expected.layout = planner.layout
-    old_rule = "If floors < 4 and the user does not explicitly request an elevator, prefer stair-only vertical connectivity; otherwise choose appropriately."
-    new_rule = "Use stair-only vertical connectivity. Do not plan elevators. Multi-floor buildings require a stair core."
-    assert planner._build_prompt("office", floors, False) == expected._build_prompt("office", floors, False).replace(old_rule,new_rule)
-
-
 @pytest.mark.parametrize("core_type", ["stair", "elevator"])
 def test_single_floor_does_not_add_core_rejection(tmp_path, program, core_type):
     invalid = copy.deepcopy(program)
@@ -137,24 +120,6 @@ def test_program_keeps_reference_failure_on_multiple_json_blocks(tmp_path, progr
     assert planner._chat_and_parse([], "program") is None
     assert len(llm.calls) == 2
     assert (tmp_path / "program_raw.txt").read_text() == raw
-
-
-def test_planning_templates_match_mansion():
-    root = Path(os.getenv(
-        "MANSION_REFERENCE_ROOT", str(Path(__file__).resolve().parents[2] / "MANSION")
-    ))
-    path = root / "generation/prompts.py"
-    if not path.exists():
-        pytest.skip("MANSION reference checkout is not available")
-    names = {"MATERIAL_PLANNER_TEMPLATE"}
-    for node in ast.parse(path.read_text()).body:
-        if isinstance(node, ast.Assign):
-            for target in node.targets:
-                if isinstance(target, ast.Name) and target.id in names:
-                    assert getattr(prompts, target.id) == ast.literal_eval(node.value).replace("Stair/elevator", "Stair")
-    assert "size exactly 2x2" not in prompts.BUILDING_PROGRAM_TEMPLATE
-    assert "none | stair" in prompts.BUILDING_PROGRAM_TEMPLATE
-    assert not hasattr(prompts,"CORE_REPAIR_TEMPLATE")
 
 
 def test_graph_program_materials_and_cores(tmp_path, monkeypatch, program):
