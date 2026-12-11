@@ -20,7 +20,7 @@
   },
   "lighting": {
     "spacing_m": 3.5,
-    "intensity": 1500,
-    "sky_intensity": 300
+    "intensity": 3500,
+    "sky_intensity": 1200
   }
 }
