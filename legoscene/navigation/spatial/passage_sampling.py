@@ -4,8 +4,13 @@ import re
 
 import numpy as np
 
-from .geometry import overhead_height
-from .surface_graph import MIN_TURN_SPACE_M, Obstacles
+from .geometry import PASSAGE_ENDPOINT_BUFFER_M, overhead_height
+from .surface_graph import MIN_TURN_SPACE_M, BodyEnvelope, Obstacles
+
+
+# Independent of both the shared map's headroom and the standing controller.
+PASSAGE_ENVELOPE = BodyEnvelope(half_extent_m=(.36, .36, .10), clearance_m=.02,
+                                root_band_m=(.17, .265), root_height_m=.22)
 
 
 def _table_root(path):
@@ -29,14 +34,12 @@ def _table_root(path):
 
 
 def _pairs(points, axis, lower, upper, margin, minimum, maximum, rng=None):
-    """Find pairs on a single raster line, leaving room for lowering and recovery."""
+    """Find opposing endpoints with a clear approach and exit on one raster line."""
     for sign in (1, -1):
         entry, exit_ = sorted((sign * lower[axis], sign * upper[axis]))
         progress = sign * points[:, axis]
-        # Keep .04 m between the protected body and a transition. The WTW
-        # posture sequence needs .80 m on approach and .59 m after the exit.
-        before = np.flatnonzero(progress <= entry - margin - .04 - .80 + 1e-8)
-        after = np.flatnonzero(progress >= exit_ + margin + .04 + .59 - 1e-8)
+        before = np.flatnonzero(progress <= entry - margin - PASSAGE_ENDPOINT_BUFFER_M + 1e-8)
+        after = np.flatnonzero(progress >= exit_ + margin + PASSAGE_ENDPOINT_BUFFER_M - 1e-8)
         after = after[np.argsort(progress[after])]
         remaining = progress[after]
         for start in before[np.argsort(-progress[before])]:
@@ -46,7 +49,7 @@ def _pairs(points, axis, lower, upper, margin, minimum, maximum, rng=None):
             last = np.searchsorted(remaining, progress[start]+maximum+1e-8, side="right")
             if last <= first:
                 continue
-            # Vary both endpoints, retaining the lowering/standing reserves.
+            # Vary both endpoints without entering the protected footprint.
             goal = after[first if rng is None else rng.randint(first,last)]
             length = progress[goal] - progress[start]
             if length > maximum + 1e-8:

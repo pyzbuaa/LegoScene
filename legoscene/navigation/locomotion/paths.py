@@ -12,7 +12,7 @@ def resolve_locomotion(profile, config_path):
     """Anchor file paths to their declaring JSON, preserving venv symlinks and USD URIs."""
     base = Path(config_path).resolve().parent
     result = dict(profile)
-    for key in ("python", "isaaclab_root", "bench_root", "policy", "robot_usd", "wtw_profile"):
+    for key in ("python", "isaaclab_root", "bench_root", "policy", "robot_usd"):
         value = profile.get(key)
         if not value or (key == "robot_usd" and "://" in value):
             continue

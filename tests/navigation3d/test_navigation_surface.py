@@ -173,7 +173,7 @@ def test_low_opening_is_feasible_only_for_a_shorter_body_envelope():
     gate = certify_overhead_passage("/World/Table", path, objects, low)
     assert gate["axis"] == 1 and gate["direction"] == 1
     assert np.isclose(gate["proxy_clearance_above_m"], .025)
-    # A box leg remains a blocking obstacle even in the crouched profile.
+    # A box leg must still block the lower geometric envelope.
     corners = np.array([[0., -.5, 0.], [0., .5, 0.], [0., .5, .4], [0., -.5, .4]])
     leg = {"path": "/World/Table/Leg",
            "triangles": corners[[[0, 1, 2], [0, 2, 3]]],

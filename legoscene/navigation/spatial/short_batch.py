@@ -121,6 +121,8 @@ def select(root,db,gpu,settings):
 
 def run_one(root,gpu,session=None):
     settings=read(root/"settings.json")
+    if settings.get("targets", {}).get("under_table"):
+        raise ValueError("Under-table routes are for geometric planning only")
     if not (session and session.active) and not resources(int(gpu))['idle']:
         return "busy"
     with ledger(root) as db:

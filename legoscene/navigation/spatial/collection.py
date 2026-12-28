@@ -246,6 +246,8 @@ def _capture(job, gpu, spec):
     from .pipeline import instructions
     tasks, task = job
     eid = safe_id(task["episode_id"])
+    if task.get("planning_only") or task.get("task") == "under_table":
+        raise ValueError("Under-table routes are for geometric planning only")
     folder = tasks.parent / "captures" / eid
     folder.mkdir(parents=True, exist_ok=True)
     outcome = folder/"result.json"
@@ -432,8 +434,6 @@ def _skip(scene, nav, options):
     kinds = set(options["task_types"])
     if kinds <= {"upstairs","downstairs"} and (len(scene["levels"]) < 2 or nav["height_changing_edges"] == 0):
         return "no inter-floor edges"
-    if "under_table" in kinds and not nav.get("passage_execution"):
-        return "missing WTW execution profile"
     if options.get("endpoint_mode") == "object" and not nav.get("semantic_scene_files"):
         return "no semantic floor data"
 
@@ -485,6 +485,9 @@ def run(spec, config_base, root, *, gpus, plan_only, resume):
         raise ValueError("Use distinct non-negative GPU IDs")
     if spec.get("language", "zh") not in ("zh", "en"):
         raise ValueError("language must be zh or en")
+    if not plan_only and (spec.get("actions", {}).get("under_table") or
+                          any(t.get("passage_prim_path") for t in spec.get("fixed_journeys", []))):
+        raise ValueError("Under-table routes require --plan-only. Use flat, upstairs or downstairs for collection.")
     scenes = resolve_scenes(spec, config_base)
     requests = spec.get("fixed_journeys", [])
     if any(t["scene_id"] not in {s["id"] for s in scenes} for t in requests):

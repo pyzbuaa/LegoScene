@@ -80,7 +80,6 @@
     }
   },
   "planning": {
-    "minimum_headroom_m": 0.33,
-    "passage_execution_config": "navigation.spatial.xyz.scene02.wtw-crouch.json"
+    "minimum_headroom_m": 0.33
   }
 }

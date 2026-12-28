@@ -25,8 +25,7 @@ def build_map(args):
         default = read(DEFAULT_MAP)
         profile = resolve_locomotion(default["locomotion"], DEFAULT_MAP)
         config = {
-            "planning": {**default["planning"], "spacing_m": original.navigation.resolution_m,
-                         "passage_execution_config": str(DEFAULT_MAP.parent / default["planning"]["passage_execution_config"])},
+            "planning": {**default["planning"], "spacing_m": original.navigation.resolution_m},
             "walkable_prim_patterns": default["walkable_prim_patterns"],
             "locomotion": {name: profile[name] for name in
                            ("python", "isaaclab_root", "bench_root", "policy", "action_clip", "robot_usd")},
@@ -109,8 +108,7 @@ def main(stage):
     elif stage == "sample":
         parser.add_argument("--navigation", required=True)
         parser.add_argument("--config", help="XYZ support/object sampling options or fixed_tasks")
-        parser.add_argument("--passage-navigation", help="Optional second map for legacy two-map runs")
-        parser.add_argument("--per-task", type=int, help="Sample this many of each kind on one unified XYZ map")
+        parser.add_argument("--per-task", type=int, help="Number of flat, upstairs and downstairs routes each")
         parser.add_argument("--seed", type=int, help="Random seed for the four-task suite")
         parser.add_argument("--asset-metadata")
         parser.add_argument("--observation-config", help="Require target visibility in the terminal RGB-D frame")
@@ -145,13 +143,12 @@ def main(stage):
     elif stage == "sample":
         from .pipeline import load_map
         from .surface_pipeline import PLANNER, sample_surface
-        if args.passage_navigation or args.per_task is not None:
+        if args.per_task is not None:
             from .map_sampling import sample_profiles
             if any(v is not None for v in (args.config, args.asset_metadata, args.observation_config,
                                             args.start, args.goal, args.instruction)):
-                parser.error("The four-task suite selects its own endpoints and sampling settings")
-            result = sample_profiles(args.navigation, args.passage_navigation, args.output,
-                                     1 if args.per_task is None else args.per_task,
+                parser.error("The three-task suite selects its own endpoints and sampling settings")
+            result = sample_profiles(args.navigation, args.output, args.per_task,
                                      1025 if args.seed is None else args.seed)
             print(json.dumps(result, indent=2, ensure_ascii=False))
             return

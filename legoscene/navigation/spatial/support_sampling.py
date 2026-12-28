@@ -49,9 +49,12 @@ class SamplingConfig(BaseSamplingConfig):
             raise ValueError("task_types must list distinct task types")
         if self.endpoint_mode == "support" and (self.fixed_tasks or self.target_ids):
             raise ValueError("Support sampling takes no supplied coordinates or object IDs")
-        if "under_table" in self.task_types and (self.endpoint_mode == "object" or self.fixed_tasks
-                or self.target_ids or len(self.task_types) != 1):
-            raise ValueError("Sample under_table separately for WTW execution or use --per-task on a unified map")
+        if "under_table" in self.task_types and (self.endpoint_mode == "object" or self.target_ids
+                or any(not t.passage_prim_path for t in self.fixed_tasks) or len(self.task_types) != 1):
+            raise ValueError("Sample under_table separately as a static passage on the shared map")
+        if any(t.passage_prim_path for t in self.fixed_tasks) and any(
+                not t.passage_prim_path for t in self.fixed_tasks):
+            raise ValueError("Sample static passages separately from executable fixed tasks")
         if self.fixed_tasks and self.target_ids:
             raise ValueError("Fixed endpoints do not need sampled object target IDs")
         return self

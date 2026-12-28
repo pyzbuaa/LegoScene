@@ -104,6 +104,11 @@ def overhead_height(triangles, xy, ground_z):
     return float(hits.min()) if len(hits) else None
 
 
+# Keep both endpoint envelopes fully outside the table, with room beyond
+# the projected leading and trailing edges of the static passage.
+PASSAGE_ENDPOINT_BUFFER_M = .12
+
+
 def certify_overhead_passage(prim_path, waypoints, collision_objects, envelope):
     """Confirm that a certified route actually crosses beneath the named collider."""
     parts = [obj for obj in collision_objects
@@ -116,9 +121,8 @@ def certify_overhead_passage(prim_path, waypoints, collision_objects, envelope):
     upper = np.max([part["high"] for part in parts], axis=0)
     if np.ptp(path[:, 2]) > .015:
         raise ValueError("The requested overhead passage must stay on one supported floor")
-    # The robot's whole protected envelope needs to start and finish outside
-    # the footprint, even at the follower's 12 cm arrival tolerance.
-    margin = envelope.inflated_half_extent[:2] + .12
+    # Match the candidate generator's roundoff tolerance at grid boundaries.
+    margin = envelope.inflated_half_extent[:2] + PASSAGE_ENDPOINT_BUFFER_M - 1e-8
     forward = (start[:2] <= lower[:2] - margin) & (end[:2] >= upper[:2] + margin)
     reverse = (start[:2] >= upper[:2] + margin) & (end[:2] <= lower[:2] - margin)
     axes = np.flatnonzero(forward | reverse)
@@ -140,7 +144,7 @@ def certify_overhead_passage(prim_path, waypoints, collision_objects, envelope):
     bottom = min(height for _, height in hits)
     roof_z = start[2] + envelope.root_band_m[1] + envelope.inflated_half_extent[2]
     if roof_z >= bottom:
-        raise ValueError("The requested crouch envelope is too tall for the overhead opening")
+        raise ValueError("The static passage envelope is too tall for the overhead opening")
     return {"prim_path": prim_path, "lower_xyz_m": lower.tolist(), "upper_xyz_m": upper.tolist(),
             "axis": axis, "direction": 1 if forward[axis] else -1, "floor_z_m": float(start[2]),
             "minimum_overhead_z_m": bottom, "max_root_z_under_m": float(start[2] + envelope.root_band_m[1]),

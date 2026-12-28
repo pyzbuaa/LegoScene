@@ -1,6 +1,6 @@
 # 短动作采集的质量筛选与统计
 
-先按 [三维导航环境](navigation_3d.md) 准备 USD、仿真环境与空闲 GPU。批配置可参考 [多场景示例](../config/navigation.actions.example.json)。只保留 actions 配额。把 scenes 换成不同建筑的 USD 及楼层文件，也可以指定 scene_root、已验收清单或已有 XYZ 地图。目录约定见[批量采集指南](batch_collection.md)。
+先按 [三维导航环境](navigation_3d.md) 准备 USD、仿真环境与空闲 GPU。[短动作示例](../config/navigation.actions.example.json)分别为平地、上楼和下楼设置实走配额。把 `scenes` 换成不同建筑的 USD 及楼层文件，也可以指定 `scene_root`、已验收清单或已有 XYZ 地图。目录约定见[批量采集指南](batch_collection.md)。
 
 ```bash
 cfg=config/navigation.actions.example.json
@@ -9,7 +9,7 @@ bash scripts/collect_navigation3d.sh --batch "$cfg" --output "$out" --plan-only
 bash scripts/collect_navigation3d.sh --batch "$cfg" --output "$out" --resume --gpus 0
 ```
 
-预览只产生地图及候选。正式执行前检查 progress.json 里的 failed_scenes、skipped 和 rejected。切换代码、源场景或采样设置时，用新的输出目录。仅在同一批次中断后使用 --resume。使用一个新种子补采时需要跨批次检查路线 key，避免重复计数。
+预览只产生地图及候选。正式执行前检查 progress.json 里的 failed_scenes、skipped 和 rejected。切换代码、源场景或采样设置时，用新的输出目录。预览后开始实走或恢复同一批次时使用 `--resume`。钻桌仅支持[静态规划预览](navigation_3d.md#在-cpu-上试跑四类规划)，不纳入物理验收。使用一个新种子补采时需要跨批次检查路线 key，避免重复计数。
 
 ## 楼梯支撑
 

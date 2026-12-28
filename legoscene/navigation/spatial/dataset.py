@@ -295,7 +295,7 @@ def export_dataset(sources, output, *, splits=None):
     metadata=seal({"schema_version":SCHEMA,"episode_count":len(indices),"frame_count":frame_count,
                    "state_count":state_count,"scene_count":len(scenes),"input_sha256":inputs,"files_sha256":files,
                    "control_hz":50,"physics_hz":200,"image_hz":10,
-                    "control_interface":"body [vx,0,yaw_rate] and optional posture commands -> Go2 joint control",
+                    "control_interface":"body [vx,0,yaw_rate] -> Go2 joint control",
                    "state_alignment":"50 Hz measured states; frame.state_index links RGB-D to a state; control_state_range_to_next=[start,end) indexes commands; terminal has no next range",
                    "environment_episode_count":sum("environment_corridor" in item for item in indices),
                    **navigation_metadata(indices),

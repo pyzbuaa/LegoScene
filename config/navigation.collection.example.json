@@ -16,8 +16,7 @@
   "actions": {
     "flat": 1,
     "upstairs": 1,
-    "downstairs": 1,
-    "under_table": 1
+    "downstairs": 1
   },
   "journeys": {
     "count": 3,

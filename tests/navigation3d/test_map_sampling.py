@@ -56,18 +56,16 @@ def test_no_route_is_explicit_and_never_filled_by_fixed_points():
     assert not out and outcomes[0]["attempts"] == 0 and outcomes[0]["episodes"] == 0
 
 
-def test_low_and_standing_goals_use_separate_controller_maps():
+def test_static_under_table_and_physical_goals_must_be_separate():
     with pytest.raises(ValueError, match="separately"):
         SamplingConfig(task_types=["flat", "under_table"])
     with pytest.raises(ValueError, match="coordinates"):
         SamplingConfig(endpoint_mode="support", target_ids=["bookcase"])
 
 
-def test_suite_refuses_a_different_building(monkeypatch, tmp_path):
-    from legoscene.navigation.spatial import pipeline, surface_pipeline
-    def fake(path):
-        return path, dict(planner=surface_pipeline.PLANNER, scene_usd=str(path), levels=[])
-    monkeypatch.setattr(pipeline, "load_map", fake)
-    with pytest.raises(ValueError, match="same building"):
-        sample_profiles(tmp_path/"a", tmp_path/"b", tmp_path/"out")
+def test_suite_rejects_non_xyz_input(monkeypatch, tmp_path):
+    from legoscene.navigation.spatial import pipeline
+    monkeypatch.setattr(pipeline, "load_map", lambda path: (path, {"planner": "floor_2d"}))
+    with pytest.raises(ValueError, match="XYZ support map"):
+        sample_profiles(tmp_path/"a", tmp_path/"out")
     assert not (tmp_path/"out").exists()

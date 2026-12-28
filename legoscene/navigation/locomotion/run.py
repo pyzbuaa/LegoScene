@@ -13,7 +13,6 @@ from .paths import ISAACLAB_ROOT, NAVILA_ROOT
 from .trajectory import Recorder, load, position_in_root, yaw, wrap
 from .corridor import CorridorFilter, load_corridor
 from .environment_control import EnvironmentController, load_environment
-from .posture import STANDING_ROOT_M, passage_schedule, posture_command
 
 BENCH = NAVILA_ROOT / 'external/NaVILA-Bench'
 ROBOT_URL = 'https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/4.1/Isaac/IsaacLab/Robots/Unitree/Go2/go2.usd'
@@ -32,11 +31,9 @@ def resources(gpu):
             'compute_processes':processes,'idle':not processes and int(used)<2048 and int(util)<15}
 
 
-def advance_physics(sim, robot, sensors, dt=0.005, decimation=4, apply_effort=None, *, render=True):
+def advance_physics(sim, robot, sensors, dt=0.005, decimation=4, *, render=True):
     """Exactly 20 ms per policy action, with PD reevaluated every 5 ms."""
     for _ in range(decimation):
-        if apply_effort is not None:
-            apply_effort()
         robot.write_data_to_sim()
         sim.step(render=False)
         robot.update(dt)
@@ -98,6 +95,10 @@ def command_for(position, orientation, waypoints, index, clearance, forward_spee
 
 
 def validate_route(route):
+    if (route.get("planning_only")
+            or any(key in route for key in ("posture_schedule", "overhead_passage", "passage_prim_path"))
+            or route.get("task") == "under_table" or route.get("task_type") == "under_table"):
+        raise ValueError("Go2 supports standing routes only, including level ground and stairs")
     if not isinstance(route.get('instruction'),str) or not route['instruction'].strip():
         raise ValueError('Route needs a nonempty instruction')
     points=route.get('waypoints',[])
@@ -119,17 +120,6 @@ def validate_route(route):
     if "stair_edge_margin_m" in route and (not isinstance(stair_margin, (int, float)) or
             not route.get("environment_margin_m", .05) <= stair_margin <= .20):
         raise ValueError("Invalid stair edge margin")
-    if "posture_schedule" in route:
-        expected = passage_schedule(points, route.get("overhead_passage"))
-        schedule = route["posture_schedule"]
-        # Earlier recordings stored the ramps without their intermediate
-        # envelope boundaries. Recheck all commanded parameters on replay.
-        if (not isinstance(schedule, dict) or clearance != STANDING_ROOT_M
-                or any(type(schedule.get(k)) is not int for k in ("axis", "sign"))
-                or any(not isinstance(schedule.get(k), (float, int))
-                       or not math.isclose(schedule[k], value, rel_tol=0., abs_tol=1e-8)
-                       for k, value in expected.items() if k in schedule or k not in ("entry", "leave"))):
-            raise ValueError("Scheduled posture differs from the certified crossing")
     threshold=route.get('turn_threshold_rad',.6)
     if not isinstance(threshold,(int,float)) or not math.isfinite(threshold) or not .05<=threshold<=1.:
         raise ValueError('turn_threshold_rad must be in [.05,1]')
@@ -465,10 +455,6 @@ def validate_inputs(args):
             raise ValueError('--scene and --route are required for collection')
         requested_route = json.loads(args.route.read_text())
         validate_route(requested_route)
-        if requested_route.get("posture_schedule") and not (
-                getattr(args, "wtw_profile", None) and
-                (getattr(args, "environment", None) or getattr(args, "corridor", None))):
-            raise ValueError("Scheduled collection requires the WTW profile and scene geometry")
         if args.robot_usd is None:
             args.robot_usd=ROBOT_URL
         if not args.policy.is_file():
@@ -514,7 +500,6 @@ def parse_options(argv=None):
     parser.add_argument('--scene',type=Path)
     parser.add_argument('--bench-root',type=Path,default=BENCH,help='Existing NaVILA-Bench checkout; never downloads')
     parser.add_argument('--policy',type=Path,help='Defaults to the policy bundled with --bench-root')
-    parser.add_argument('--wtw-profile', type=Path, help='Walk These Ways Go2 checkpoint companion and gait configuration')
     parser.add_argument('--robot-usd',help='Official Go2 asset; replay uses the asset recorded in episode.json')
     parser.add_argument('--isaaclab-root',type=Path,default=ISAACLAB_ROOT)
     parser.add_argument('--gpu',type=int,default=0)
@@ -551,15 +536,6 @@ def parse_options(argv=None):
         validate_inputs(args)
     except (ValueError,KeyError,OSError) as error:
         parser.error(str(error))
-    args.wtw = None
-    if args.wtw_profile:
-        from .walk_these_ways import WalkTheseWaysProfile
-        try:
-            args.wtw = WalkTheseWaysProfile.load(args.wtw_profile)
-        except (TypeError, ValueError, KeyError, OSError) as error:
-            parser.error(str(error))
-        if args.mode != "collect" or args.physics_substeps != 4:
-            parser.error("WTW collection requires four 5 ms physics steps per 20 ms policy action")
     return args
 
 
@@ -598,22 +574,22 @@ def main():
 
 
 def simulate(args,app):
+    # Recheck each plan, including those received by a persistent physics worker.
+    replay_meta, replay_rows = load(args.episode) if args.mode == 'replay' else (None, None)
+    route = validate_route(replay_meta['route'] if replay_meta else json.loads(args.route.read_text()))
+    if replay_meta and hashlib.sha256(args.scene.read_bytes()).hexdigest() != replay_meta['prepared_scene_sha256']:
+        raise ValueError('Replay scene differs from the recorded scene')
+
     # Imports must follow AppLauncher. These are never imported during preflight.
     import numpy as np
     import torch
     import isaaclab.sim as sim_utils
     import isaaclab.utils.math as math_utils
     from isaaclab.assets import Articulation, ArticulationCfg
-    from isaaclab.actuators import DelayedPDActuatorCfg, ImplicitActuatorCfg
+    from isaaclab.actuators import DelayedPDActuatorCfg
     from isaaclab.sensors import Camera, CameraCfg, RayCaster, RayCasterCfg, ContactSensor, ContactSensorCfg, patterns
     from .policy import Go2Policy, rpy, legacy_lidar_pattern
 
-    replay_meta,replay_rows=(load(args.episode) if args.mode=='replay' else (None,None))
-    route=replay_meta['route'] if replay_meta else json.loads(args.route.read_text())
-    if replay_meta:
-        route=replay_meta['route']
-        if hashlib.sha256(args.scene.read_bytes()).hexdigest()!=replay_meta['prepared_scene_sha256']:
-            raise ValueError('Replay scene differs from the recorded scene')
     physics_dt=0.02/args.physics_substeps
     cfg=sim_utils.SimulationCfg(dt=physics_dt,render_interval=args.physics_substeps,device=f'cuda:{args.gpu}',
         physx=sim_utils.PhysxCfg(enable_stabilization=args.legacy_stabilization),
@@ -633,7 +609,7 @@ def simulate(args,app):
         recovery_config = {**recovery_config, "waypoints": list(range(1, len(route['waypoints']))),
                            "recover_when_turning": True}
     if args.retry_ascent:
-        if not (environment_controller and recovery_config and not args.wtw
+        if not (environment_controller and recovery_config
                 and not route.get("policy_sampling") and recovery_config.get("action_noise_std")
                 and route["waypoints"][-1][2] > route["waypoints"][0][2] + .15):
             raise ValueError("Recovery resampling requires a stochastic uphill recovery")
@@ -642,11 +618,11 @@ def simulate(args,app):
         recovery_config["sampling_seed"] = (recovery_config.get("sampling_seed", 17) + 1) % 2**32
     cross_floor = abs(route['waypoints'][-1][2] - route['waypoints'][0][2]) > .15
     ascending = route['waypoints'][-1][2] - route['waypoints'][0][2] > .15
-    track_route = (corridor_spec is not None and not args.wtw
+    track_route = (corridor_spec is not None
                    and corridor_spec.get('task') in ('upstairs', 'downstairs')
                    and route.get('track_reference_segments', False)
                    and all('reference_start_ground_xyz_m' in c for c in corridor_spec['cells']))
-    track_route = track_route or (environment_controller is not None and cross_floor and not args.wtw)
+    track_route = track_route or (environment_controller is not None and cross_floor)
     drawing_spec = environment_spec or corridor_spec
     if drawing_spec and args.draw_corridor:
         from pxr import UsdGeom
@@ -674,32 +650,20 @@ def simulate(args,app):
     start=route['waypoints'][0]
     clearance=route['root_clearance_m']
     angle=route['start_yaw']
-    wtw = args.wtw
-    schedule = route.get("posture_schedule") if wtw else None
     camera_mount = (0.1, 0., 0.5)
     if replay_meta:
         camera_mount = tuple(replay_meta.get("camera_mount_position_base_m", camera_mount))
     # During scene initialization the USD articulation has straight legs
     # until the joint posture is written. Avoid a toe/step penetration during
     # that single reset, before the simulator attaches the rigid RGB-D rig.
-    elevated_reset = bool(ascending and environment_controller and not wtw and replay_rows is None)
+    elevated_reset = bool(ascending and environment_controller and replay_rows is None)
     spawn_height = max(clearance, .55) if elevated_reset else clearance
     joint_positions = {'.*L_hip_joint': 0.1, '.*R_hip_joint': -0.1,
                        'F[L,R]_thigh_joint': 0.8, 'R[L,R]_thigh_joint': 1., '.*_calf_joint': -1.5}
     joint_patterns = ['.*_hip_joint', '.*_thigh_joint', '.*_calf_joint']
-    if wtw:
-        from .walk_these_ways import CAMERA_MOUNT_M, DEFAULT_JOINT_POS, WalkTheseWaysGo2
-        camera_mount = CAMERA_MOUNT_M
-        spawn_height = .42
-        joint_positions = DEFAULT_JOINT_POS
-        actuator = ImplicitActuatorCfg(joint_names_expr=joint_patterns,
-            effort_limit_sim={'.*_hip_joint': 23.7, '.*_thigh_joint': 23.7, '.*_calf_joint': 35.55},
-            velocity_limit_sim={'.*_hip_joint': 30.1, '.*_thigh_joint': 30.1, '.*_calf_joint': 20.07},
-            stiffness=0., damping=0., friction=0.)
-    else:
-        actuator = DelayedPDActuatorCfg(joint_names_expr=joint_patterns,
-            effort_limit=40., velocity_limit=30., effort_limit_sim=40., velocity_limit_sim=30.,
-            stiffness=40., damping=1., friction=0., min_delay=args.physics_substeps, max_delay=args.physics_substeps)
+    actuator = DelayedPDActuatorCfg(joint_names_expr=joint_patterns,
+        effort_limit=40., velocity_limit=30., effort_limit_sim=40., velocity_limit_sim=30.,
+        stiffness=40., damping=1., friction=0., min_delay=args.physics_substeps, max_delay=args.physics_substeps)
     robot_cfg=ArticulationCfg(prim_path='/World/Robot',
         spawn=sim_utils.UsdFileCfg(usd_path=args.robot_usd,activate_contact_sensors=True,
             rigid_props=sim_utils.RigidBodyPropertiesCfg(disable_gravity=False,retain_accelerations=False,
@@ -714,7 +678,7 @@ def simulate(args,app):
         actuators={'base_legs': actuator})
     robot=Articulation(robot_cfg)
     lidar=None
-    if args.mode=='collect' and not wtw:
+    if args.mode=='collect':
         lidar=RayCaster(RayCasterCfg(prim_path='/World/Robot/Head_lower',
             offset=RayCasterCfg.OffsetCfg(pos=(0.,0.,0.),rot=(0.,-0.991,0.,-0.131)),
             ray_alignment='base',update_period=0.02,
@@ -742,12 +706,6 @@ def simulate(args,app):
     if args.diagnostics:
         foot_contacts = ContactSensor(ContactSensorCfg(
             prim_path='/World/Robot/.*_foot', history_length=3, update_period=0.005))
-    passage_contacts = None
-    if args.mode == "collect" and route.get("overhead_passage"):
-        if not wtw or drawing_spec is None:
-            raise ValueError("An overhead passage needs WTW and scene geometry")
-        from .walk_these_ways import PassageContacts
-        passage_contacts = PassageContacts(sim.stage, route["overhead_passage"]["prim_path"])
     sim.set_camera_view((18.,8.,5.),(15.,5.,1.5))
     sim.reset()
     print(f'Physics dt={sim.get_physics_dt()} rendering dt={sim.get_rendering_dt()}',flush=True)
@@ -755,8 +713,6 @@ def simulate(args,app):
     foot_indices = [i for i, name in enumerate(robot.body_names) if name.endswith("_foot")]
     if environment_controller and len(foot_indices) != 4:
         raise ValueError("Expected four Go2 foot bodies for the environment edge check")
-    if passage_contacts is not None:
-        passage_contacts.reset()
     if foot_contacts is not None:
         foot_contacts.reset()
     if lidar is not None:
@@ -815,30 +771,22 @@ def simulate(args,app):
             print(f'State replay status={status}, source={args.episode}',flush=True)
         return
 
-    if wtw:
-        controller = WalkTheseWaysGo2(torch, robot, args.policy, wtw)
-    else:
-        controller = Go2Policy(torch, math_utils, robot, lidar, args.policy, action_clip=args.action_clip,
-                               sampling_seed=route.get('policy_sampling',{}).get('seed',
-                                   (recovery_config or {}).get('sampling_seed',17)))
+    controller = Go2Policy(torch, math_utils, robot, lidar, args.policy, action_clip=args.action_clip,
+                           sampling_seed=route.get('policy_sampling',{}).get('seed',
+                               (recovery_config or {}).get('sampling_seed',17)))
     zero=torch.zeros(1,3,device=sim.device)
-    sensors = tuple(sensor for sensor in (lidar, camera, overview, contacts, foot_contacts, passage_contacts)
+    sensors = tuple(sensor for sensor in (lidar, camera, overview, contacts, foot_contacts)
                     if sensor is not None)
 
     def step(cmd,noise_std=None,assist=None,*,render=True):
         with torch.inference_mode():
-            if wtw:
-                action = controller.act(cmd)
-                advance_physics(sim, robot, sensors, dt=physics_dt, decimation=args.physics_substeps,
-                                apply_effort=controller.apply_effort,render=render)
-            else:
-                action = controller.act(cmd, noise_std)
-                if assist is not None:
-                    action = LandingStepAssist.blend(action, robot.data.default_joint_pos, assist, args.action_clip)
-                    controller.last_action = action
-                robot.set_joint_position_target(robot.data.default_joint_pos+0.25*action)
-                advance_physics(sim, robot, sensors, dt=physics_dt, decimation=args.physics_substeps,render=render)
-                controller.after_step(cmd)
+            action = controller.act(cmd, noise_std)
+            if assist is not None:
+                action = LandingStepAssist.blend(action, robot.data.default_joint_pos, assist, args.action_clip)
+                controller.last_action = action
+            robot.set_joint_position_target(robot.data.default_joint_pos+0.25*action)
+            advance_physics(sim, robot, sensors, dt=physics_dt, decimation=args.physics_substeps,render=render)
+            controller.after_step(cmd)
         return action[0].cpu().tolist()
 
     output=args.output or Path('runs')/time.strftime('go2_%Y%m%d_%H%M%S')
@@ -862,19 +810,8 @@ def simulate(args,app):
         'lidar_pattern':'Isaac Lab v1.1 (32 x 89 rays)',
         'action_clip':args.action_clip,
         'coordinate_convention':'world Z-up metres; quaternion wxyz; body vx vy yaw_rate',
-        'forward_speed_m_s':args.forward_speed,'image_orientation':'native ROS camera, no image rotation',
+        'image_orientation':'native ROS camera, no image rotation',
         'backend':'Isaac Lab 2.x port of official Go2 controller; requires physics validation'}
-    if wtw:
-        from .walk_these_ways import CLIP_ACTIONS, SOURCE_COMMIT
-        metadata.update(
-            controller_kind='walk_these_ways_go2', policy_source_commit=SOURCE_COMMIT,
-            backend='Walk These Ways Go2 published policy and actuator network in Isaac Lab',
-            camera_mount_position_base_m=list(camera_mount), lidar_pattern=None,
-            action_clip=CLIP_ACTIONS, actuator_delay_s=wtw.lag_substeps * physics_dt,
-            wtw_profile_sha256=hashlib.sha256(args.wtw_profile.read_bytes()).hexdigest(),
-            adaptation_policy_sha256=hashlib.sha256(wtw.adaptation_policy.read_bytes()).hexdigest(),
-            actuator_network_sha256=hashlib.sha256(wtw.actuator_network.read_bytes()).hexdigest(),
-            warmup_steps=150)
     if corridor_spec:
         metadata.update(safety_corridor=corridor_spec,corridor_prediction_horizon_s=args.corridor_horizon,
                         corridor_controller='vy=0 speed/yaw governor; measured velocity feedback; root containment guard',
@@ -893,27 +830,11 @@ def simulate(args,app):
     # label these zero-command settling motions as navigation demonstrations.
     warmup_recorder=Recorder(Path(str(output)+'_warmup'),dict(metadata,recording_kind='warmup'), background=args.stop_on_recovery)
     warmup_status='interrupted'
-    position_integral = np.zeros(2)
     try:
-        for warmup_index in range(150 if wtw else 100):
+        for warmup_index in range(100):
             if not app.is_running():
                 break
             warmup_command = zero
-            if wtw:
-                fraction = min(1., max(0., (warmup_index - 39.) / 60.))
-                controller.height_offset = (schedule["normal_offset_m"] if schedule
-                                            else wtw.body_height_offset_m) * fraction
-                # The released policy drifts at zero command. Hold the actual
-                # start while settling, using its trained planar commands.
-                measured = robot.data.root_state_w[0].cpu().numpy()
-                heading = yaw(measured[3:7])
-                error = np.asarray(start[:2]) - measured[:2]
-                position_integral = np.clip(position_integral + .02 * error, -.10, .10)
-                world_command = 2.8 * error + .8 * position_integral - .25 * measured[7:9]
-                c, s = math.cos(heading), math.sin(heading)
-                vx, vy = np.clip(np.array([[c, s], [-s, c]]) @ world_command, -.22, .22)
-                turn = max(-.35, min(.35, 2.0 * wrap(angle - heading)))
-                warmup_command = torch.tensor([[vx, vy, turn]], dtype=zero.dtype, device=sim.device)
             applied=step(warmup_command)
             angles=rpy(torch,robot.data.root_quat_w)[0]
             failed=bool(torch.any(angles[:2].abs()>0.8))
@@ -925,8 +846,6 @@ def simulate(args,app):
                     'joint_vel':robot.data.joint_vel[0].cpu().tolist(),
                     'command':warmup_command[0].tolist(),'action_kind':'warmup','joint_action':None,
                     'preceding_joint_action':applied}
-            if wtw:
-                record['wtw_behavior_command'] = controller.last_commands
             rgb,overview_rgb=None,None
             if warmup_index%5==0 or failed:
                 rgb=camera.data.output['rgb'][0,:,:,:3].cpu().numpy().copy().astype(np.uint8)
@@ -991,8 +910,6 @@ def simulate(args,app):
             if abs(physics_elapsed-k*.02)>.001:
                 raise RuntimeError(f'Physics clock drift: actual={physics_elapsed}, expected={k*.02}')
             speed=route_speed(root[:3],route,args.forward_speed)
-            if schedule:
-                posture_phase, controller.height_offset, speed = posture_command(schedule, root, speed)
             goal_region=route.get('goal_region')
             final_cell_ready=corridor_filter is None or corridor_filter.final_cell_ready(root[:3])
             at_goal=bool(final_cell_ready and goal_region
@@ -1108,17 +1025,7 @@ def simulate(args,app):
             failed=bool(torch.any(tilt.abs()>0.8)) or base_force>1.0
             if failed:
                 status='fallen'; cmd,kind=[0.,0.,0.],'failed'
-            obstacle_contact = passage_contacts is not None and passage_contacts.target_contact_steps > 0
-            if obstacle_contact:
-                status, cmd, kind = 'obstacle_contact', [0., 0., 0.], 'failed'
-            posture_failed = False
-            if schedule and (k == 0 or kind == 'stop') and kind != 'failed':
-                expected_phase = 'approach' if k == 0 else 'exit'
-                if (posture_phase != expected_phase
-                        or root[2] - start[2] < schedule["min_recovered_height_m"]):
-                    posture_failed = True
-                    status, cmd, kind = 'posture_failed', [0., 0., 0.], 'failed'
-            terminal=failed or corridor_failed or obstacle_contact or posture_failed or kind=='stop'
+            terminal=failed or corridor_failed or kind=='stop'
             rgb=None
             overview_rgb=None
             if terminal and k%5:
@@ -1130,8 +1037,7 @@ def simulate(args,app):
                 'physics_time_s':physics_elapsed,
                 'roll_pitch_rad':tilt.cpu().tolist(),
                 'failure_reason':(('base_contact' if base_force>1.0 else 'excessive_tilt') if failed else
-                                  (corridor_info['status'] if corridor_failed else
-                                   'overhead_obstacle_contact' if obstacle_contact else None)),
+                                  corridor_info['status'] if corridor_failed else None),
                 'joint_pos':robot.data.joint_pos[0].cpu().tolist(),
                 'joint_vel':robot.data.joint_vel[0].cpu().tolist(),'command':cmd,
                 'progress_recovery_active':recovering,'progress_recovery_attempt':recovery.attempts,
@@ -1139,11 +1045,6 @@ def simulate(args,app):
                 'stochastic_recovery_active':recovering and recovery_std is not None,
                 'stochastic_policy_active':policy_std is not None,
                 'action_kind':kind,'waypoint_index':index,'base_contact_force_n':base_force}
-            if schedule:
-                record["posture_phase"] = posture_phase
-                record["height_offset_command_m"] = controller.height_offset
-                if posture_failed:
-                    record["failure_reason"] = "posture_not_upright"
             if ascent:
                 record['ascent_control'] = dict(balance=balancing, exit_recovery=clearing,
                                                  approach_offset=approach is not None,
@@ -1163,7 +1064,7 @@ def simulate(args,app):
             if environment_controller:
                 record["foot_xyz_m"] = feet.tolist()
             if terminal:
-                if not failed and not corridor_failed and not obstacle_contact and not posture_failed:
+                if not failed and not corridor_failed:
                     status = 'success'
                     if visibility_rule:
                         from PIL import Image
@@ -1212,8 +1113,6 @@ def simulate(args,app):
                     record['front_step_assist' if assist["leg"].startswith("F") else 'rear_step_assist'] = assist
             record['joint_action']=step(command,noise_std,assist,render=(k+1)%5==0)
             record['raw_action_max_abs']=controller.last_raw_action.abs().max().item()
-            if wtw:
-                record['wtw_behavior_command'] = controller.last_commands
             recorder.append(record,rgb,overview_rgb,depth=depth)
             if args.stop_on_recovery and recovery_used(record):
                 status="recovery_used"
@@ -1256,14 +1155,6 @@ def simulate(args,app):
         status='error'
         raise
     finally:
-        if passage_contacts is not None:
-            recorder.metadata["overhead_contact_report"] = {
-                "source": "PhysX filtered contact forces", "target_path": passage_contacts.target,
-                "robot_environment_contact_updates": passage_contacts.robot_contact_updates,
-                "target_contact_steps": passage_contacts.target_contact_steps,
-                "max_target_contact_force_n": passage_contacts.max_target_force,
-                "watched_robot_bodies": passage_contacts.bodies,
-                "target_colliders": passage_contacts.filter_paths}
         recorder.finish(status)
         print(f'Episode status={status}; saved to {output}',flush=True)
 

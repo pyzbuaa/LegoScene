@@ -86,8 +86,8 @@ def collect_pairs(config, episodes, candidates, make_episode):
     return requested, outcomes, sum(failures.values(), Counter())
 
 
-def sample_profiles(standing_map, passage_map, output, per_task=1, seed=1025):
-    """Produce four independent, directly collectable task directories."""
+def sample_profiles(navigation, output, per_task=1, seed=1025):
+    """Plan only the task types supported by the standing Go2 controller."""
     from pathlib import Path
     from .io import read, write
     from .pipeline import load_map
@@ -95,32 +95,16 @@ def sample_profiles(standing_map, passage_map, output, per_task=1, seed=1025):
 
     if per_task < 1 or not 0 <= seed < 2**32:
         raise ValueError("Use a positive per-task count and a uint32 seed")
-    normal = load_map(standing_map)
-    shared = normal[1].get("passage_execution")
-    if shared:
-        if passage_map is not None:
-            raise ValueError("This unified map already contains both controller profiles. Omit --passage-navigation")
-        low = normal
-    else:
-        if passage_map is None:
-            raise ValueError("Rebuild a unified map or pass a legacy --passage-navigation")
-        low = load_map(passage_map)
-    if any(m["planner"] != PLANNER for _, m in (normal, low)):
-        raise ValueError("Both maps must be collision-checked XYZ support maps")
-    if (Path(normal[1]["scene_usd"]).resolve() != Path(low[1]["scene_usd"]).resolve()
-            or normal[1]["levels"] != low[1]["levels"]):
-        raise ValueError("The standing and crouch maps must describe the same building and floors")
-    if normal[1]["locomotion"].get("wtw_profile") or not (shared or low[1])["locomotion"].get("wtw_profile"):
-        raise ValueError("Expected standing --navigation and crouch --passage-navigation")
+    nav = load_map(navigation)
+    if nav[1]["planner"] != PLANNER:
+        raise ValueError("Expected a collision-checked XYZ support map")
     base = Path(output).resolve()
     base.mkdir(parents=True, exist_ok=False)
-    report = {"seed": seed, "per_task": per_task, "tasks": {}, "robot_traversal_verified": False}
-    if shared:
-        report.update(minimum_headroom_m=normal[1]["minimum_headroom_m"],
-                      support_graph_sha256=normal[1]["output_sha256"]["support_graph.npz"])
-    # Each collection directory binds a controller, even when the map is shared.
-    for kind in ("under_table", "flat", "upstairs", "downstairs"):
-        nav = low if kind == "under_table" else normal
+    report = {"seed": seed, "per_task": per_task, "tasks": {}, "robot_traversal_verified": False,
+              "minimum_headroom_m": nav[1].get("minimum_headroom_m"),
+              "support_graph_sha256": nav[1]["output_sha256"]["support_graph.npz"]}
+    kinds = ("flat", "upstairs", "downstairs")
+    for kind in kinds:
         cfg = base / (kind + ".json")
         write(cfg, dict(seed=seed, task_types=[kind], endpoint_mode="support",
                         max_episodes=per_task, max_path_m=60.))
@@ -137,7 +121,7 @@ def sample_profiles(standing_map, passage_map, output, per_task=1, seed=1025):
                 raise
         report["tasks"][kind] = {"directory": str(tasks), "accepted": result["accepted_episodes"],
                                  "report_identity": result["identity"]}
-        report["complete"] = (len(report["tasks"]) == 4 and
+        report["complete"] = (len(report["tasks"]) == len(kinds) and
                               all(row["accepted"] == per_task for row in report["tasks"].values()))
         write(base / "suite.json", report)
     if not report["complete"]:

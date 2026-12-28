@@ -10,7 +10,6 @@ from test_navigation_spatial import physical_source  # noqa: F401
 from test_passage_clearance import solid
 
 from legoscene.navigation.locomotion import build_corridor
-from legoscene.navigation.locomotion.walk_these_ways import CAMERA_MOUNT_M
 from legoscene.navigation.spatial.dataset import export_dataset, validate_dataset
 from legoscene.navigation.spatial.io import (
     file_hash,
@@ -21,6 +20,9 @@ from legoscene.navigation.spatial.io import (
 )
 from legoscene.navigation.spatial.physics import validate_recording
 from legoscene.navigation.spatial.pipeline import instructions
+
+
+CAMERA_MOUNT_M = (.36, 0., .055)  # Historical rig used by the archived episode fixture.
 
 
 def replace_rows(path, rows):

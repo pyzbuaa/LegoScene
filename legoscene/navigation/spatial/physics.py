@@ -1,5 +1,4 @@
 """Execute the original Go2 controller, then index actual physics observations."""
-import json
 import math
 import os
 from pathlib import Path
@@ -10,21 +9,21 @@ from PIL import Image
 
 from .geometry import locate
 from .environment import locate_environment
-from .io import file_hash, local_file, read, read_lines, seal, verify_files, verify_identity, write, write_lines
+from .io import file_hash, local_file, read, seal, verify_files, verify_identity, write, write_lines
 from .pipeline import OBS_SCHEMA, load_tasks
 from ..locomotion.corridor import load_corridor, slack
 from ..locomotion.environment_control import DEFAULT_MARGIN_M, load_environment, stair_segment
-from ..locomotion.run import GOAL_YAW_TOLERANCE_RAD
-from ..locomotion.walk_these_ways import CAMERA_MOUNT_M, WalkTheseWaysProfile
+from ..locomotion.run import GOAL_YAW_TOLERANCE_RAD, validate_route
 from ..locomotion.trajectory import load, position_in_root, wrap, yaw
 
 
 def measured_camera_mount(metadata):
     """Validate the one-time rig calibration for frame alignment checks."""
-    wtw = metadata.get("controller_kind") == "walk_these_ways_go2"
-    nominal = CAMERA_MOUNT_M if wtw else (.1, 0., .5)
-    if wtw and metadata.get("camera_mount_position_base_m") != list(nominal):
-        raise ValueError("Unexpected camera mount for the WTW rig")
+    # Archived low-clearance recordings use a different, fixed camera rig.
+    archived = metadata.get("controller_kind") == "walk_these_ways_go2"
+    nominal = (.36, 0., .055) if archived else (.1, 0., .5)
+    if archived and metadata.get("camera_mount_position_base_m") != list(nominal):
+        raise ValueError("Unexpected camera mount in archived recording")
     calibration = metadata.get("camera_mount_calibration")
     if calibration is None:
         return np.asarray(nominal)
@@ -204,8 +203,9 @@ def validate_recording(directory, task, *, require_depth=True):
 
 
 def validate_measured_passage(passage, metadata, records):
+    """Read-only checks for archived under-table evidence, never used to control Go2."""
     if metadata.get("controller_kind") != "walk_these_ways_go2":
-        raise ValueError("Under-obstacle observations need the WTW Go2 controller")
+        raise ValueError("Unknown archived passage recording format")
     if metadata["route"].get("overhead_passage") != passage:
         raise ValueError("Physical rollout has a different overhead passage")
     contacts = metadata.get("overhead_contact_report", {})
@@ -262,6 +262,12 @@ def collect(tasks, output, *, episode_ids=None, headless=True, gpu=0, skip_faile
         if set(episode_ids) - {item["episode_id"] for item in episodes}:
             raise ValueError("Unknown requested physical episode ID")
         episodes = [item for item in episodes if item["episode_id"] in episode_ids]
+    if report.get("planning_only") or "wtw_profile" in report.get("locomotion", {}):
+        raise ValueError("This plan cannot be collected with the standing Go2 policy")
+    for task in episodes:
+        if task.get("planning_only") or task.get("task") == "under_table":
+            raise ValueError("Under-table routes are for geometric planning only")
+        validate_route(task["route"])
     output = Path(output).resolve(); output.mkdir(parents=True,exist_ok=False)
     (output / "episodes").mkdir(); (output / "logs").mkdir(); (output / "configs").mkdir()
     project = Path(__file__).resolve().parents[3]
@@ -277,12 +283,6 @@ def collect(tasks, output, *, episode_ids=None, headless=True, gpu=0, skip_faile
     inputs = {str(tasks_base/"sampling_report.json"):file_hash(tasks_base/"sampling_report.json"),
               str(tasks_base/"episodes.jsonl"):file_hash(tasks_base/"episodes.jsonl"),
               str(policy):file_hash(policy), **{str(p):file_hash(p) for p in code_paths}}
-    wtw_profile = locomotion.get("wtw_profile")
-    if wtw_profile:
-        wtw_profile = Path(wtw_profile).resolve()
-        settings = WalkTheseWaysProfile.load(wtw_profile)
-        for path in (wtw_profile, settings.adaptation_policy, settings.actuator_network):
-            inputs[str(path)] = file_hash(path)
     metadata = {"schema_version":OBS_SCHEMA, "status":"running", "tasks_identity":report["identity"],
                 "scene_id":report["scene_id"], "episodes":[], "input_sha256":inputs,
                 "observation_source":"new_physics_rollout", "frame_count":0,
@@ -314,8 +314,6 @@ def collect(tasks, output, *, episode_ids=None, headless=True, gpu=0, skip_faile
             layers = output/"configs"/(episode_id+".scene_layers.json")
             write(layers, task["corridor"]["scene_layers_sha256"])
             command.extend(["--environment-scene-layers", str(layers)])
-        if wtw_profile:
-            command.extend(["--wtw-profile", str(wtw_profile)])
         if retry_ascent:
             if len(episodes) != 1 or task["task"] != "upstairs":
                 raise ValueError("Expected one upstairs retry")

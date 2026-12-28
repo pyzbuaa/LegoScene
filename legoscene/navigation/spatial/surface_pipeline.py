@@ -27,7 +27,7 @@ from .surface_graph import (MIN_TURN_SPACE_M, ROOT_BAND_M, BodyEnvelope, Obstacl
 from .surface_goals import SightLines, goal_viewpoint
 from .map_sampling import collect_pairs, endpoint_pairs
 from .profile_sampling import ProfileEndpoints, stair_context, check_landing_exit
-from .passage_sampling import passage_candidates
+from .passage_sampling import PASSAGE_ENVELOPE, passage_candidates
 
 
 PLANNER = "usd_xyz_support_graph"
@@ -35,6 +35,12 @@ GO2_STANDING_CAMERA_HEIGHT_M = .80
 
 
 def build_surface(config_path, output, config):
+    settings = config.get("planning", {})
+    if "wtw_profile" in config.get("locomotion", {}):
+        raise ValueError("This locomotion profile is no longer supported. Use the standing Go2 policy.")
+    if "passage_execution_config" in settings:
+        raise ValueError("Remove passage_execution_config. Under-table paths are for static planning only.")
+    passage_envelope = BodyEnvelope(**{**asdict(PASSAGE_ENVELOPE), **settings.get("passage_envelope", {})})
     from pxr import Usd, UsdGeom
 
     scene = configured_path(config_path, config["scene_usd"])
@@ -49,7 +55,6 @@ def build_surface(config_path, output, config):
             or len(set(indices)) != len(indices) or not np.isfinite(elevations).all()
             or np.any(np.diff(sorted(elevations)) <= .05)):
         raise ValueError("Declare unique floor indices and distinct, finite endpoint elevations")
-    settings = config.get("planning", {})
     envelope = BodyEnvelope(**settings.get("body_envelope", {}))
     edge_margin = float(settings.get("environment_margin_m", DEFAULT_MARGIN_M))
     if not math.isfinite(edge_margin) or not 0 <= edge_margin <= .20:
@@ -69,15 +74,6 @@ def build_surface(config_path, output, config):
         raise ValueError("Supply at least one walkable USD prim path pattern")
     inputs = {str(config_path): file_hash(config_path), **dict(scene_layers(scene))}
     minimum_headroom = settings.get("minimum_headroom_m")
-    passage_execution = None
-    if settings.get("passage_execution_config"):
-        profile = configured_path(config_path, settings["passage_execution_config"])
-        inputs[str(profile)] = file_hash(profile)
-        cfg = read(profile)
-        if not cfg["locomotion"].get("wtw_profile") or config["locomotion"].get("wtw_profile"):
-            raise ValueError("A shared map needs a standing policy and a separate WTW passage controller")
-        passage_execution = {"locomotion": resolve_locomotion(cfg["locomotion"], profile),
-                             "body_envelope": asdict(BodyEnvelope(**cfg["planning"]["body_envelope"]))}
     semantic_files = [str(configured_path(config_path, path))
                       for path in config.get("semantic_scene_files", [])]
     assets = (str(configured_path(config_path, config["semantic_assets"]))
@@ -103,7 +99,7 @@ def build_surface(config_path, output, config):
         "scene_usd": str(scene), "levels": levels,
         "locomotion": resolve_locomotion(config["locomotion"], config_path),
         "representation": "XYZ support samples and swept planning-clearance edges",
-        "minimum_headroom_m": minimum_headroom, "passage_execution": passage_execution,
+        "minimum_headroom_m": minimum_headroom, "passage_envelope": asdict(passage_envelope),
         "body_envelope": asdict(envelope),
         "environment_margin_m": edge_margin,
         "stair_edge_margin_m": stair_margin,
@@ -379,6 +375,9 @@ def supported_route(path, supports, obstacles, max_step, task, locomotion, instr
         else:
             raise ValueError("No continuous supported connection for the route")
     waypoints = np.asarray(waypoints)
+    if task == "under_table":
+        # Static geometry has no execution commands and never enters the controller.
+        return {"planning_only": True, "waypoints": waypoints.tolist(), "instruction": instruction}, waypoints
     delta = waypoints[1] - waypoints[0]
     route = {"instruction": instruction, "waypoints": waypoints.tolist(),
              "root_clearance_m": obstacles.envelope.root_height_m,
@@ -428,16 +427,11 @@ def sample_surface(base, nav, output, config_path, *, fixed_task=None, assets_fi
     headroom = nav.get("minimum_headroom_m")
     edge_margin = nav.get("environment_margin_m", DEFAULT_MARGIN_M)
     stair_margin = nav.get("stair_edge_margin_m", max(edge_margin, DEFAULT_STAIR_EDGE_MARGIN_M))
-    if nav.get("passage_execution") and ("under_table" in config.task_types
-                                         or any(item.passage_prim_path for item in config.fixed_tasks)):
-        if any(not item.passage_prim_path for item in config.fixed_tasks):
-            raise ValueError("Collect ordinary and WTW execution tasks in separate batches")
-        # Only execution parameters change. Do not replace the graph or planner shape.
-        nav = {**nav, **nav["passage_execution"]}
-    if "under_table" in config.task_types and (not nav["locomotion"].get("wtw_profile") or mode != "support"):
-        raise ValueError("Automatic under_table requires a crouch map and support sampling")
-    if mode == "support" and nav["locomotion"].get("wtw_profile") and "under_table" not in config.task_types:
-        raise ValueError("Use the standing map for ordinary tasks and the crouch map for under_table")
+    planning_only = "under_table" in config.task_types or any(t.passage_prim_path for t in config.fixed_tasks)
+    if "under_table" in config.task_types and mode == "object":
+        raise ValueError("Automatic under_table requires support sampling")
+    if "wtw_profile" in nav.get("locomotion", {}):
+        raise ValueError("Rebuild the XYZ map with the standing Go2 policy before sampling")
     scene = Path(nav["scene_usd"])
     stage = Usd.Stage.Open(str(scene))
     if not stage:
@@ -446,10 +440,11 @@ def sample_surface(base, nav, output, config_path, *, fixed_task=None, assets_fi
         positions, edges = data["points"], data["edges"]
 
     objects, _ = collision_geometry(scene)
-    envelope = BodyEnvelope(**nav.get("body_envelope", {}))
+    envelope = (BodyEnvelope(**{**asdict(PASSAGE_ENVELOPE), **nav.get("passage_envelope", {})})
+                if planning_only else planning_envelope)
     obstacles = Obstacles(objects, envelope)
     planning_obstacles = (Obstacles(objects, planning_envelope, minimum_headroom_m=headroom)
-                          if headroom is not None else obstacles)
+                          if headroom is not None or planning_only else obstacles)
     supports = Supports(objects, nav["walkable_prim_patterns"], nav["max_grade"])
     layers = scene_layers(scene)
     levels = {item["floor_index"]: item["ground_elevation_m"] for item in nav["levels"]}
@@ -618,12 +613,14 @@ def sample_surface(base, nav, output, config_path, *, fixed_task=None, assets_fi
                                   "reference_path_xyz_m": path.tolist(), "reference_length_m": plan["distance_m"],
                                   "execution_certified": False})
         passage = None
+        goal_yaw = fixed.goal_yaw_rad if fixed else (view["yaw_rad"] if view else None)
         if passage_path:
             # A shortest path that goes around the table is not a crossing.
             certify_overhead_passage(passage_path, path, objects, envelope)
-        goal_yaw = fixed.goal_yaw_rad if fixed else (view["yaw_rad"] if view else None)
-        execution = plan
-        if not nav["locomotion"].get("wtw_profile"):
+            if not obstacles.clearance(path[:-1], path[1:], edge_margin).all():
+                raise ValueError("The static passage envelope intersects a collider")
+            execution = plan
+        else:
             execution = execution_path(search_positions, search_graph, plan, limit, search_turn_factors)
         seed_path = path if execution is plan else search_positions[execution["nodes"]]
         if stair_action:
@@ -633,8 +630,8 @@ def sample_surface(base, nav, output, config_path, *, fixed_task=None, assets_fi
             # navigation goal separate from any caller-provided instruction.
             x, y, z = path[-1]
             instruction = f"前往世界坐标（{x:g}, {y:g}, {z:g}）米处的目标点。"
-        route, waypoints = supported_route(seed_path, supports, obstacles, max_step, task,
-                                           nav["locomotion"], instruction, goal_yaw,
+        route, waypoints = supported_route(seed_path, supports, obstacles, max_step, kind,
+                                           {} if planning_only else nav["locomotion"], instruction, goal_yaw,
                                            edge_margin=edge_margin, stair_margin=stair_margin,
                                            support_boundary=support_boundary,
                                            turn_support=turn_support,
@@ -648,15 +645,8 @@ def sample_surface(base, nav, output, config_path, *, fixed_task=None, assets_fi
             raise ValueError("Route simplification changed a selected endpoint")
 
         if passage_path:
-            from ..locomotion.posture import STANDING_ROOT_M, passage_schedule
-            if not nav["locomotion"].get("wtw_profile"):
-                raise ValueError("An overhead passage requires the configured crouch policy")
             passage = certify_overhead_passage(passage_path, waypoints, objects, envelope)
             route["overhead_passage"] = passage
-            if fixed is None:
-                route.update(root_clearance_m=STANDING_ROOT_M,
-                             posture_schedule=passage_schedule(route["waypoints"], passage))
-            validate_route(route)
         # The same complete supported free-space geometry is used for labels
         # and for the controller's small exterior edge margin.
         env_spec = environment.build(
@@ -668,20 +658,24 @@ def sample_surface(base, nav, output, config_path, *, fixed_task=None, assets_fi
                   "corridor_ground_length_m": length, "expansions": plan["expansions"],
                   "support_graph_cost_m": float(plan["cost_m"]), "corridor_ground_path_xyz_m": waypoints.tolist(),
                   "ground_height_delta_m": float(path[-1, 2] - path[0, 2])}
-        source.update(execution_rerouted=execution is not plan,
-                      execution_reference_path_xyz_m=seed_path.tolist(),
-                      execution_reference_length_m=float(execution["distance_m"]),
-                      clearance_preference_weight=execution.get("clearance_weight", 0.))
+        if passage:
+            source.update(planning_only=True, passage_envelope=asdict(envelope), overhead_passage=passage)
+        else:
+            source.update(execution_rerouted=execution is not plan,
+                          execution_reference_path_xyz_m=seed_path.tolist(),
+                          execution_reference_length_m=float(execution["distance_m"]),
+                          clearance_preference_weight=execution.get("clearance_weight", 0.))
         if not fixed:
             if headroom is not None:
                 source["minimum_headroom_m"] = headroom
-                geometry_only[-1].update(execution_certified=True, episode_id=episode_id,
-                                         execution_rerouted=execution is not plan)
+                geometry_only[-1]["episode_id"] = episode_id
+                if passage:
+                    geometry_only[-1]["planning_only"] = True
+                else:
+                    geometry_only[-1].update(execution_certified=True, execution_rerouted=execution is not plan)
             source["support_node_ids"] = global_ids.tolist()
             source["support_graph_sha256"] = nav["output_sha256"]["support_graph.npz"]
         if fixed:
-            if passage:
-                source["overhead_passage"] = passage
             source["specified_endpoints"] = fixed.model_dump(mode="json", exclude_none=True)
             if fixed.instruction is not None:
                 source["provided_instruction"] = fixed.instruction
@@ -690,8 +684,6 @@ def sample_surface(base, nav, output, config_path, *, fixed_task=None, assets_fi
                           sampling_seed=config.seed)
             if stair_action:
                 source.update(start_selection="stair_landings", **approach)
-            if passage:
-                source["overhead_passage"] = passage
         else:
             source.update(goal=target, instruction=instruction_for_goal(target), goal_viewpoint=view,
                           start_selection="room_2000_samples_5_medoids", static_goal_line_of_sight=True)
@@ -699,10 +691,7 @@ def sample_surface(base, nav, output, config_path, *, fixed_task=None, assets_fi
                 source["goal_min_visible_pixels"] = camera_settings.goal_min_visible_pixels
                 route["goal_visibility"] = {"prim_path": target["prim_path"],
                                             "min_pixels": camera_settings.goal_min_visible_pixels}
-        recovery = route.get("progress_recovery", {})
-        recovery_budget = recovery.get("max_attempts", 0) * (
-            recovery.get("after_s", 0.) + recovery.get("duration_s", 0.))
-        return {
+        episode = {
             "id": episode_id, "episode_id": episode_id, "route_id": episode_id, "task": kind,
             **({"collection_profile": config.collection_profile} if config.collection_profile else {}),
             "scene_id": nav["scene_id"], "scene_usd": str(scene), "route": route,
@@ -710,11 +699,19 @@ def sample_surface(base, nav, output, config_path, *, fixed_task=None, assets_fi
             "planned_cell_path": [cell["id"] for cell in env_spec["cells"]],
             "start_floor": start_floor, "goal_floor": goal_floor,
             "start_position_m": path[0].tolist(), "goal_position_m": path[-1].tolist(),
-            "forward_speed_m_s": nav["locomotion"].get("forward_speed_m_s",
-                {"downstairs": .3, "flat": .4, "upstairs": .5}[task]),
-            "max_seconds": max(45., 20. + length * 5. + recovery_budget), "expert_seed_route": False,
-            "robot_traversal_verified": False, "navigation_source": source,
+            "expert_seed_route": False, "robot_traversal_verified": False, "navigation_source": source,
         }
+        if passage:
+            episode["planning_only"] = True
+            return episode
+
+        recovery = route.get("progress_recovery", {})
+        recovery_budget = recovery.get("max_attempts", 0) * (
+            recovery.get("after_s", 0.) + recovery.get("duration_s", 0.))
+        episode["forward_speed_m_s"] = nav["locomotion"].get(
+            "forward_speed_m_s", {"downstairs": .3, "flat": .4, "upstairs": .5}[task])
+        episode["max_seconds"] = max(45., 20. + length * 5. + recovery_budget)
+        return episode
 
     if fixed_nodes:
         for start, goal, fixed in fixed_nodes:
@@ -817,9 +814,12 @@ def sample_surface(base, nav, output, config_path, *, fixed_task=None, assets_fi
     verify_files(inputs)
     report = seal({
         "schema_version": TASK_SCHEMA, "planner": PLANNER, "navigation_directory": str(base),
-        "scene_id": nav["scene_id"], "locomotion": nav["locomotion"], "levels": nav["levels"],
+        "scene_id": nav["scene_id"], "levels": nav["levels"],
+        "locomotion": {} if planning_only else nav["locomotion"],
+        "planning_only": planning_only,
         "sampling_corridor": "environment_corridor",
-        "training_corridor": "navigation_corridor", "training_corridor_stage": "dataset_export",
+        **({} if planning_only else {"training_corridor": "navigation_corridor",
+                                    "training_corridor_stage": "dataset_export"}),
         "environment_margin_m": edge_margin,
         "stair_edge_margin_m": stair_margin,
         "config": config.model_dump(mode="json"), "requested_episodes": requested,

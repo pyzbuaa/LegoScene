@@ -6,11 +6,10 @@ import pytest
 from scipy.spatial import ConvexHull
 
 from legoscene.navigation.spatial.geometry import certify_overhead_passage
-from legoscene.navigation.spatial.passage_sampling import passage_candidates
+from legoscene.navigation.spatial.passage_sampling import PASSAGE_ENVELOPE, passage_candidates
 from legoscene.navigation.spatial.surface_graph import BodyEnvelope
 
 
-CROUCH = BodyEnvelope((.36, .36, .10), .02, (.17, .265), .22)
 ROOT = "/World/Floor_2/Objects/F2_room_O004_coffee_table_1__F2_room_"
 
 
@@ -28,12 +27,12 @@ def scene(clearance=.42):
     return positions, floors, objects
 
 
-def sample(positions, floors, objects, envelope=CROUCH, minimum=0., maximum=5.):
+def sample(positions, floors, objects, envelope=PASSAGE_ENVELOPE, minimum=0., maximum=5.):
     return list(passage_candidates(positions, floors, objects, envelope, np.random.RandomState(42),
                                    min_path_m=minimum, max_path_m=maximum))
 
 
-def test_automatic_crossing_uses_existing_floor_nodes_and_reserves_pose_changes():
+def test_crossing_endpoints_clear_both_sides_on_existing_floor_nodes():
     positions, floors, objects = scene()
     pairs = sample(positions, floors, objects)
     assert pairs and pairs == sample(positions, floors, objects)
@@ -44,14 +43,13 @@ def test_automatic_crossing_uses_existing_floor_nodes_and_reserves_pose_changes(
     assert pair["start"] in floors[2] and pair["goal"] in floors[2]
     path = positions[[pair["start"], pair["goal"]]]
     assert np.allclose(path[:, 0], 0.)
-    assert abs(path[0, 1]) >= .3 + .38 + .04 + .80
-    assert abs(path[1, 1]) >= .3 + .38 + .04 + .59
-    opening = certify_overhead_passage(ROOT, path, objects, CROUCH)
+    assert np.all(np.abs(path[:, 1]) >= .3 + .38 + .12 - 1e-8)
+    opening = certify_overhead_passage(ROOT, path, objects, PASSAGE_ENVELOPE)
     assert opening["floor_z_m"] == 3.
     assert opening["proxy_clearance_above_m"] == pytest.approx(.035)
 
 
-def test_only_crouching_fits_and_insufficient_height_is_rejected():
+def test_static_envelope_must_fit_under_the_table():
     assert not sample(*scene(), envelope=BodyEnvelope())
     assert not sample(*scene(.38))
     assert not sample(*scene(.385))
@@ -84,7 +82,7 @@ def test_crossing_honors_path_lengths_and_both_axes():
     for obj in objects:
         for key in ("low", "high", "triangles"):
             obj[key] = obj[key][..., idx]
-    assert not sample(positions, floors, objects, maximum=2.7)
+    assert not sample(positions, floors, objects, maximum=1.59)
     pairs = sample(positions, floors, objects, minimum=3.4, maximum=3.6)
     assert pairs
     for pair in pairs:

@@ -6,10 +6,10 @@ import pytest
 from shapely import Polygon, union_all
 from test_navigation_corridor import build, prism
 from test_motion_height import body
-from test_passage_sampling import scene, CROUCH
+from test_passage_sampling import scene
 from legoscene.navigation.spatial.io import seal, verify_identity
 from legoscene.navigation.spatial.motion_height import apply_motion_height
-from legoscene.navigation.spatial.passage_sampling import passage_candidates
+from legoscene.navigation.spatial.passage_sampling import PASSAGE_ENVELOPE, passage_candidates
 from legoscene.navigation.spatial.training_width import taper_width
 from legoscene.navigation.spatial.training_outline import smooth_outline, _limits, SIDE_RATE
 from legoscene.navigation.spatial.training_sections import refresh_sections
@@ -65,7 +65,7 @@ def test_outline_limits_use_metric_distance_not_dwell_time():
 def test_random_passage_varies_both_endpoints_reproducibly():
     positions,floors,objects=scene()
     def run(seed):
-        stream=passage_candidates(positions,floors,objects,CROUCH,np.random.RandomState(seed),
+        stream=passage_candidates(positions,floors,objects,PASSAGE_ENVELOPE,np.random.RandomState(seed),
                                   min_path_m=1.,max_path_m=5.,random_endpoints=True)
         return [(r["start"],r["goal"]) for r in stream]
     pairs=run(50)
