@@ -1,0 +1,33 @@
+{
+  "scenes": [
+    {
+      "id": "scene02_native_xyz",
+      "usd": "../fixtures/native_scene/scene.usda",
+      "floors": [
+        "../fixtures/native_scene/floor_1.json",
+        "../fixtures/native_scene/floor_2.json"
+      ]
+    }
+  ],
+  "asset_metadata": "../fixtures/native_scene/assets.json",
+  "split": "train",
+  "language": "zh",
+  "seed": 1025,
+  "actions": {
+    "flat": 1,
+    "upstairs": 1,
+    "downstairs": 1,
+    "under_table": 1
+  },
+  "journeys": {
+    "count": 3,
+    "endpoint_mode": "support",
+    "min_path_m": 6,
+    "max_path_m": 80
+  },
+  "candidate_factor": 2,
+  "round_size": 16,
+  "max_rounds": 3,
+  "retries": 1,
+  "timeout_s": 3600
+}

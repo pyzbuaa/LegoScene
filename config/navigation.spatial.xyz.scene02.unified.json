@@ -1,0 +1,86 @@
+{
+  "schema_version": "legoscene.navigation_config.3d.surface.v1",
+  "scene_id": "scene02_native_xyz",
+  "scene_usd": "../fixtures/native_scene/scene.usda",
+  "levels": [
+    {
+      "floor_index": 1,
+      "ground_elevation_m": 0.0
+    },
+    {
+      "floor_index": 2,
+      "ground_elevation_m": 3.2
+    }
+  ],
+  "walkable_prim_patterns": [
+    "/World/Floor_*/Structure/Room_*/Floor",
+    "/World/Floor_*/Floors/*",
+    "/World/Stairs/*"
+  ],
+  "semantic_scene_files": [
+    "../fixtures/native_scene/floor_1.json",
+    "../fixtures/native_scene/floor_2.json"
+  ],
+  "semantic_assets": "../fixtures/native_scene/assets.json",
+  "locomotion": {
+    "python": "../.venv-isaac/bin/python",
+    "isaaclab_root": "../external/IsaacLab",
+    "bench_root": "../external/NaVILA-Bench",
+    "policy": "../external/NaVILA-Bench/logs/rsl_rl/go2_vision/2024-09-25_23-22-02/exported/policy.jit",
+    "action_clip": 3,
+    "robot_usd": "../assets/go2/go2.usd",
+    "ascent_recovery": {
+      "after_s": 2.0,
+      "duration_s": 1.5,
+      "speed": 0.4,
+      "max_attempts": 10,
+      "action_noise_std": [
+        0.24191954731941223,
+        0.24337676167488098,
+        0.21205326914787292,
+        0.25632593035697937,
+        0.3362804055213928,
+        0.33152592182159424,
+        0.2237541824579239,
+        0.26237165927886963,
+        0.3037707805633545,
+        0.2928922176361084,
+        0.3032073676586151,
+        0.32776114344596863
+      ],
+      "sampling_checkpoint_sha256": "1e21097122ab0bfccaf9d4df2df794d8c1c918a1ddca72c07e38b36768f2e76c",
+      "sampling_seed": 0,
+      "end_on_progress_m": 0.1
+    },
+    "upstairs_runup_m": 1.4,
+    "ascent_turn_slowdown_m": 2.24,
+    "ascent_recovery_start_flight": 2,
+    "descent_recovery": {
+      "after_s": 2.0,
+      "duration_s": 1.5,
+      "speed": 0.3,
+      "max_attempts": 3,
+      "action_noise_std": [
+        0.24191954731941223,
+        0.24337676167488098,
+        0.21205326914787292,
+        0.25632593035697937,
+        0.3362804055213928,
+        0.33152592182159424,
+        0.2237541824579239,
+        0.26237165927886963,
+        0.3037707805633545,
+        0.2928922176361084,
+        0.3032073676586151,
+        0.32776114344596863
+      ],
+      "sampling_checkpoint_sha256": "1e21097122ab0bfccaf9d4df2df794d8c1c918a1ddca72c07e38b36768f2e76c",
+      "sampling_seed": 0,
+      "end_on_progress_m": 0.03
+    }
+  },
+  "planning": {
+    "minimum_headroom_m": 0.33,
+    "passage_execution_config": "navigation.spatial.xyz.scene02.wtw-crouch.json"
+  }
+}
