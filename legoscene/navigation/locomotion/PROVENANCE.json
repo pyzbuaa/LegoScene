@@ -1,0 +1,28 @@
+{
+  "source": "NaVILA scene_navigation Go2 corridor collector, 2026-12-07",
+  "bench_commit": "e9d2db12ce5788c0f987d734c0094100b6bc0d3a",
+  "upstream_policy_license": "MIT (NaVILA-Bench.LICENSE)",
+  "files": {
+    "run.py": {
+      "source": "scripts/scene_navigation/run.py",
+      "source_sha256": "7fd60411a60981175ab842e2b7247d09628bf928caa5e998d6a5da05bb0f4d7a"
+    },
+    "policy.py": {
+      "source": "scripts/scene_navigation/policy.py",
+      "source_sha256": "9708b5f8c3ce5ddcf12e566afffbf4666a93e2e0dce7ba70d066dd65a5b9ff7d"
+    },
+    "corridor.py": {
+      "source": "scripts/scene_navigation/corridor.py",
+      "source_sha256": "0a02e159818487a864a25dd8a09178a305b883b9c74ad42bf2dcb73a809bfab0"
+    },
+    "trajectory.py": {
+      "source": "scripts/scene_navigation/trajectory.py",
+      "source_sha256": "a0b0358b721dd81eb36e764bd51b1f1e959487de5d0d10987fd34bec3b7d948c"
+    },
+    "build_corridor.py": {
+      "source": "scripts/scene_navigation/build_corridor.py",
+      "source_sha256": "1d195e35d0cae0bae59721d71ee98df0f89900f137dc4c1bf99da19fc63749c0"
+    }
+  },
+  "upstream_policy_repository": "https://github.com/yang-zj1026/NaVILA-Bench"
+}
